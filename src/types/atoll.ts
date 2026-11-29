@@ -124,6 +124,8 @@ export interface QuoteBreakdown {
   agencyCommissionUsd: number;
   guestTotalUsd: number;
   taxRuleVersion: string;
+  infantsExemptCount?: number;
+  gstAmendmentAdvisory?: string;
 }
 
 export type BotDivision =

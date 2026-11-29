@@ -27,11 +27,11 @@ import {
 import {
   ACTIVE_TAX_RULE_VERSION,
   RATE_TTL_DAYS,
-  REFERENCE_TODAY,
   calculateMaldivesStayQuote,
   daysBetween,
   formatSourceTier,
   formatUsd,
+  getTodayIsoDate,
 } from '../engine/atollEngine';
 import { PropertyGalleryPanel } from './PropertyGalleryPanel';
 
@@ -47,10 +47,15 @@ interface ResortsRatesModuleProps {
   onOpenImageStudio: (propertyKey: string, propertyName: string, sourceImage?: PropertyMediaItem) => void;
   onAnimateInVideoStudio: (propertyKey: string, propertyName: string, sourceImage: PropertyMediaItem) => void;
   onLocatePropertyOnMap: (query: string) => void;
-  onIngestRate: (candidate: Omit<RateRecord, 'id' | 'status' | 'blockReason'>) => {
-    status: RateRecord['status'];
-    message: string;
-  };
+  onIngestRate: (candidate: Omit<RateRecord, 'id' | 'status' | 'blockReason'>) =>
+    | Promise<{
+        status: RateRecord['status'];
+        message: string;
+      }>
+    | {
+        status: RateRecord['status'];
+        message: string;
+      };
   onInterfaceCatalogProperty: (
     cp: CatalogProperty,
     action: 'rates' | 'ads' | 'enquiry'
@@ -108,7 +113,7 @@ export function ResortsRatesModule({
   const [formRateUsd, setFormRateUsd] = useState('1550');
   const [formTier, setFormTier] = useState<SourceTier>('supplier_contract');
   const [formUrl, setFormUrl] = useState('https://rates.maldives-dmc.mv/contract-2026');
-  const [formCollectedAt, setFormCollectedAt] = useState(REFERENCE_TODAY);
+  const [formCollectedAt, setFormCollectedAt] = useState(() => getTodayIsoDate());
   const [formTaxVer, setFormTaxVer] = useState(ACTIVE_TAX_RULE_VERSION);
 
   // MV-TAX-2025-V1 Live Calculator State
@@ -248,25 +253,32 @@ export function ResortsRatesModule({
     setIngestFeedback(null);
   };
 
-  const handleSubmitRate = (e: React.FormEvent) => {
+  const handleSubmitRate = async (e: React.FormEvent) => {
     e.preventDefault();
     const numeric = parseFloat(formRateUsd);
-    const result = onIngestRate({
-      propertyId: formPropId,
-      roomCategoryId: formRoomId,
-      seasonLabel: formSeason,
-      validFrom: '2026-12-01',
-      validTo: '2027-01-31',
-      rateUsd: Number.isNaN(numeric) ? null : numeric,
-      sourceTier: formTier,
-      sourceUrl: formUrl,
-      collectedAt: formCollectedAt,
-      taxRuleVersion: formTaxVer,
-    });
-    setIngestFeedback({
-      tone: result.status === 'VERIFIED' ? 'ok' : 'blocked',
-      text: result.message,
-    });
+    try {
+      const result = await onIngestRate({
+        propertyId: formPropId,
+        roomCategoryId: formRoomId,
+        seasonLabel: formSeason,
+        validFrom: '2026-12-01',
+        validTo: '2027-01-31',
+        rateUsd: Number.isNaN(numeric) ? null : numeric,
+        sourceTier: formTier,
+        sourceUrl: formUrl,
+        collectedAt: formCollectedAt,
+        taxRuleVersion: formTaxVer,
+      });
+      setIngestFeedback({
+        tone: result.status === 'VERIFIED' ? 'ok' : 'blocked',
+        text: result.message,
+      });
+    } catch (err) {
+      setIngestFeedback({
+        tone: 'blocked',
+        text: err instanceof Error ? err.message : 'Unable to ingest rate triplet.',
+      });
+    }
   };
 
   return (
@@ -1104,7 +1116,7 @@ export function ResortsRatesModule({
                     {rates.map((r) => {
                       const prop = properties.find((p) => p.id === r.propertyId);
                       const room = prop?.rooms.find((rm) => rm.id === r.roomCategoryId);
-                      const age = daysBetween(r.collectedAt, REFERENCE_TODAY);
+                      const age = daysBetween(r.collectedAt, getTodayIsoDate());
                       return (
                         <tr key={r.id} className="hover:bg-slate-50/70">
                           <td className="py-3.5 px-5 align-top">

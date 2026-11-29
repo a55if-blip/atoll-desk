@@ -1,3 +1,5 @@
+import { hashContactSha256 } from './hash';
+
 export interface ParsedMsraEnquiry {
   sourceGroup: 'MSRA Enquiries';
   resortName: string;
@@ -168,20 +170,7 @@ export function maskEmailRef(rawEmail: string): string {
 }
 
 export function computeDeterministicHash(seed: string, prefix = 'wa_'): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < seed.length; i++) {
-    const ch = seed.charCodeAt(i);
-    h1 ^= ch;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= ch;
-    h2 = Math.imul(h2, 0x85ebca6b);
-  }
-  const hex = `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0)
-    .toString(16)
-    .padStart(6, '0')
-    .slice(0, 4)}`;
-  return `${prefix}${hex}`;
+  return hashContactSha256(seed, prefix, 16);
 }
 
 function parseSingleBlock(block: string, overrideCode?: string): ParsedMsraEnquiry | null {

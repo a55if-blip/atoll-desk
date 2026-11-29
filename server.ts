@@ -5,7 +5,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { getGeminiClient } from './src/server/geminiClient.ts';
-import { type AuthRequest, optionalAuth, requireAuth } from './src/middleware/auth.ts';
+import { type AuthRequest, requireAuth } from './src/middleware/auth.ts';
 import {
   clearChatSession,
   deletePropertyMedia,
@@ -52,6 +52,16 @@ import {
 } from './src/db/whatsappIntelRepository.ts';
 import { whatsappWebManager } from './src/server/whatsappWebManager.ts';
 import { parseMsraEnquiryBatch } from './src/utils/msraEnquiryParser.ts';
+import {
+  approveEnquiryQuoteTx,
+  createEnquiryTx,
+  getCommercialState,
+  ingestRateTripletTx,
+  markEnquiryBookedTx,
+  updateAvailabilityRecordTx,
+  upsertCommercialPropertyTx,
+  verifyEnquiryContactTx,
+} from './src/db/commercialRepository.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -200,6 +210,7 @@ async function startServer() {
 
   const sanitizeFinanceError = (error: any, fallback: string): { status: number; message: string } => {
     const raw = typeof error?.message === 'string' ? error.message : '';
+    const lower = raw.toLowerCase();
     const isBusinessError =
       raw.includes('Unbalanced') ||
       raw.includes('double-entry journal') ||
@@ -209,7 +220,11 @@ async function startServer() {
       raw.includes('already fully paid') ||
       raw.includes('already settled') ||
       raw.includes('Idempotency') ||
-      raw.includes('mandatory') ||
+      lower.includes('mandatory') ||
+      raw.includes('BLOCKED_UNVERIFIED_RATE') ||
+      raw.includes('Invalid ') ||
+      raw.includes('are required') ||
+      raw.includes('Availability state must') ||
       raw.includes('Selected-history guard') ||
       raw.includes('Capture is paused') ||
       raw.includes('Security policy block') ||
@@ -223,11 +238,15 @@ async function startServer() {
         : 400;
       return { status, message: raw };
     }
-    console.error('Cloud SQL finance operation failed:', error);
+    console.error('Cloud SQL operation failed:', error);
     return { status: 500, message: fallback };
   };
 
-  app.use('/api/finance', (_req, res, next) => {
+  function formatVerifiedOperator(user: NonNullable<AuthRequest['dbUser']>): string {
+    return user.displayName ? `${user.displayName} (${user.email})` : user.email;
+  }
+
+  app.use('/api/finance', requireAuth, (_req, res, next) => {
     res.setHeader('X-Cloud-SQL-Project', CLOUD_SQL_PROJECT_ID);
     res.setHeader('X-Cloud-SQL-Region', CLOUD_SQL_REGION);
     next();
@@ -253,19 +272,16 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/journals', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/journals', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const { reference, memo, approvedBy, lines } = req.body ?? {};
+      const { reference, memo, lines } = req.body ?? {};
       if (!reference || !memo || !Array.isArray(lines)) {
         return res.status(400).json({
           ok: false,
           error: 'reference, memo, and balanced journal lines are required.',
         });
       }
-      const actor =
-        typeof approvedBy === 'string' && approvedBy.trim()
-          ? approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+      const actor = formatVerifiedOperator(req.dbUser!);
 
       const result = await postJournalEntryTx({
         reference: String(reference),
@@ -282,16 +298,13 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/journals/:id/reverse', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/journals/:id/reverse', requireAuth, async (req: AuthRequest, res) => {
     try {
       const entryId = String(req.params.id || '').trim();
       if (!entryId) {
         return res.status(400).json({ ok: false, error: 'Journal entry ID is required.' });
       }
-      const actor =
-        typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-          ? req.body.approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+      const actor = formatVerifiedOperator(req.dbUser!);
 
       const result = await reverseJournalEntryTx({
         entryId,
@@ -306,7 +319,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/bookings', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/bookings', requireAuth, async (req: AuthRequest, res) => {
     try {
       const {
         enquiryId,
@@ -320,7 +333,6 @@ async function startServer() {
         supplierPayableUsd,
         commissionUsd,
         defaultCommissionPct = 15,
-        approvedBy,
       } = req.body ?? {};
 
       if (
@@ -341,10 +353,7 @@ async function startServer() {
         });
       }
 
-      const actor =
-        typeof approvedBy === 'string' && approvedBy.trim()
-          ? approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Hussain M. (Commercial Lead)';
+      const actor = formatVerifiedOperator(req.dbUser!);
 
       const result = await createBookingFinanceTx({
         enquiryId: String(enquiryId),
@@ -361,8 +370,12 @@ async function startServer() {
         approvedBy: actor,
         userId: req.dbUser?.id ?? null,
       });
-      const state = await getFinanceState();
-      res.status(201).json({ ok: true, ...result, state });
+      await markEnquiryBookedTx({ enquiryId: String(enquiryId) });
+      const [state, commercialState] = await Promise.all([
+        getFinanceState(),
+        getCommercialState(),
+      ]);
+      res.status(201).json({ ok: true, ...result, state, commercialState });
     } catch (error: any) {
       const safe = sanitizeFinanceError(error, 'Failed to create booking finance record.');
       res.status(safe.status).json({ ok: false, error: safe.message });
@@ -371,17 +384,14 @@ async function startServer() {
 
   app.post(
     '/api/finance/bookings/:bookingRef/guest-payment',
-    optionalAuth,
+    requireAuth,
     async (req: AuthRequest, res) => {
       try {
         const bookingRef = String(req.params.bookingRef || '').trim();
         if (!bookingRef) {
           return res.status(400).json({ ok: false, error: 'bookingRef is required.' });
         }
-        const actor =
-          typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-            ? req.body.approvedBy.trim()
-            : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+        const actor = formatVerifiedOperator(req.dbUser!);
 
         const result = await recordGuestPaymentTx({
           bookingRef,
@@ -399,17 +409,14 @@ async function startServer() {
 
   app.post(
     '/api/finance/bookings/:bookingRef/supplier-settlement',
-    optionalAuth,
+    requireAuth,
     async (req: AuthRequest, res) => {
       try {
         const bookingRef = String(req.params.bookingRef || '').trim();
         if (!bookingRef) {
           return res.status(400).json({ ok: false, error: 'bookingRef is required.' });
         }
-        const actor =
-          typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-            ? req.body.approvedBy.trim()
-            : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+        const actor = formatVerifiedOperator(req.dbUser!);
 
         const result = await settleSupplierPayableTx({
           bookingRef,
@@ -425,16 +432,13 @@ async function startServer() {
     }
   );
 
-  app.post('/api/finance/refunds/:id/approve', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/refunds/:id/approve', requireAuth, async (req: AuthRequest, res) => {
     try {
       const refundId = String(req.params.id || '').trim();
       if (!refundId) {
         return res.status(400).json({ ok: false, error: 'refundId is required.' });
       }
-      const actor =
-        typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-          ? req.body.approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+      const actor = formatVerifiedOperator(req.dbUser!);
 
       const result = await approveRefundCaseTx({
         refundId,
@@ -448,16 +452,13 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/refunds/:id/execute', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/refunds/:id/execute', requireAuth, async (req: AuthRequest, res) => {
     try {
       const refundId = String(req.params.id || '').trim();
       if (!refundId) {
         return res.status(400).json({ ok: false, message: 'refundId is required.' });
       }
-      const actor =
-        typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-          ? req.body.approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+      const actor = formatVerifiedOperator(req.dbUser!);
 
       const result = await executeRefundCaseTx({
         refundId,
@@ -472,17 +473,14 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/bank-feed/:id/reconcile', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/bank-feed/:id/reconcile', requireAuth, async (req: AuthRequest, res) => {
     try {
       const feedId = String(req.params.id || '').trim();
       const journalId = String(req.body?.journalId || '').trim();
       if (!feedId || !journalId) {
         return res.status(400).json({ ok: false, error: 'feedId and journalId are required.' });
       }
-      const actor =
-        typeof req.body?.actor === 'string' && req.body.actor.trim()
-          ? req.body.actor.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'FIN-08 / Mariyam Z.';
+      const actor = formatVerifiedOperator(req.dbUser!);
 
       const result = await reconcileBankFeedLineTx({
         feedId,
@@ -497,13 +495,13 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/audit', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/audit', requireAuth, async (req: AuthRequest, res) => {
     try {
       const { actor, domain, action, detail } = req.body ?? {};
-      if (!actor || !domain || !action || !detail) {
+      if (!domain || !action || !detail) {
         return res.status(400).json({
           ok: false,
-          error: 'actor, domain, action, and detail are required.',
+          error: 'domain, action, and detail are required.',
         });
       }
       const safeDomain = ALLOWED_AUDIT_DOMAINS.has(String(domain))
@@ -517,8 +515,14 @@ async function startServer() {
             | 'Governance')
         : 'Governance';
 
+      const verifiedUser = formatVerifiedOperator(req.dbUser!);
+      const taggedActor =
+        typeof actor === 'string' && actor.trim()
+          ? `${actor.trim().slice(0, 60)} · ${verifiedUser}`
+          : verifiedUser;
+
       const event = await insertAuditEventRow({
-        actor: String(actor),
+        actor: taggedActor,
         domain: safeDomain,
         action: String(action),
         detail: String(detail),
@@ -526,6 +530,225 @@ async function startServer() {
       res.status(201).json({ ok: true, event });
     } catch (error: any) {
       const safe = sanitizeFinanceError(error, 'Failed to log audit event.');
+      res.status(safe.status).json({ ok: false, error: safe.message });
+    }
+  });
+
+  // ============================================================================
+  // Commercial Operations API (Properties, Verified Rate Triplets, 5-State Availability & Enquiries)
+  // ============================================================================
+  app.use('/api/commercial', requireAuth, (_req, res, next) => {
+    res.setHeader('X-Cloud-SQL-Project', CLOUD_SQL_PROJECT_ID);
+    res.setHeader('X-Cloud-SQL-Region', CLOUD_SQL_REGION);
+    next();
+  });
+
+  app.get('/api/commercial/state', async (_req, res) => {
+    try {
+      const state = await getCommercialState();
+      res.json(state);
+    } catch (error: any) {
+      const safe = sanitizeFinanceError(error, 'Failed to load commercial state.');
+      res.status(safe.status).json({ error: safe.message });
+    }
+  });
+
+  app.post('/api/commercial/properties', async (req: AuthRequest, res) => {
+    try {
+      const property = req.body?.property;
+      if (!property || typeof property !== 'object' || !property.id || !property.name) {
+        return res.status(400).json({ ok: false, error: 'Valid commercial property payload is required.' });
+      }
+      const actor = formatVerifiedOperator(req.dbUser!);
+      const saved = await upsertCommercialPropertyTx({ property, actor });
+      const state = await getCommercialState();
+      res.status(201).json({ ok: true, property: saved, state });
+    } catch (error: any) {
+      const safe = sanitizeFinanceError(error, 'Failed to save commercial property.');
+      res.status(safe.status).json({ ok: false, error: safe.message });
+    }
+  });
+
+  app.post('/api/commercial/rates', async (req: AuthRequest, res) => {
+    try {
+      const candidate = req.body ?? {};
+      if (
+        !candidate.propertyId ||
+        !candidate.roomCategoryId ||
+        !candidate.seasonLabel ||
+        !candidate.sourceTier ||
+        !candidate.sourceUrl ||
+        !candidate.collectedAt ||
+        !candidate.taxRuleVersion
+      ) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Complete rate triplet metadata (propertyId, roomCategoryId, sourceTier, sourceUrl, collectedAt, taxRuleVersion) is required.',
+        });
+      }
+      const actor = formatVerifiedOperator(req.dbUser!);
+      const evaluated = await ingestRateTripletTx({
+        candidate: {
+          propertyId: String(candidate.propertyId),
+          roomCategoryId: String(candidate.roomCategoryId),
+          seasonLabel: String(candidate.seasonLabel),
+          validFrom: String(candidate.validFrom || ''),
+          validTo: String(candidate.validTo || ''),
+          rateUsd: candidate.rateUsd === null ? null : Number(candidate.rateUsd),
+          sourceTier: candidate.sourceTier,
+          sourceUrl: String(candidate.sourceUrl),
+          collectedAt: String(candidate.collectedAt),
+          taxRuleVersion: String(candidate.taxRuleVersion),
+          offerNote: candidate.offerNote ? String(candidate.offerNote) : undefined,
+        },
+        actor,
+        userId: req.dbUser?.id ?? null,
+      });
+      const [state, financeState] = await Promise.all([getCommercialState(), getFinanceState()]);
+      res.status(201).json({
+        ok: true,
+        ...evaluated,
+        state,
+        auditEvents: financeState.auditEvents,
+      });
+    } catch (error: any) {
+      const safe = sanitizeFinanceError(error, 'Failed to ingest rate triplet.');
+      res.status(safe.status).json({ ok: false, error: safe.message });
+    }
+  });
+
+  app.put('/api/commercial/availability/:id', async (req: AuthRequest, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const body = req.body ?? {};
+      if (!id || !body.propertyId || !body.roomCategoryId || !body.date || !body.state || !body.source) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Availability id, propertyId, roomCategoryId, date, state, and source are required.',
+        });
+      }
+      const actor = formatVerifiedOperator(req.dbUser!);
+      const updated = await updateAvailabilityRecordTx({
+        record: {
+          id,
+          propertyId: String(body.propertyId),
+          roomCategoryId: String(body.roomCategoryId),
+          date: String(body.date),
+          state: body.state,
+          source: String(body.source),
+          verifiedAt: String(body.verifiedAt || ''),
+          restrictionNote: body.restrictionNote ? String(body.restrictionNote) : undefined,
+          minStayNights:
+            body.minStayNights !== undefined && body.minStayNights !== null
+              ? Number(body.minStayNights)
+              : undefined,
+        },
+        actor,
+        userId: req.dbUser?.id ?? null,
+      });
+      const [state, financeState] = await Promise.all([getCommercialState(), getFinanceState()]);
+      res.json({
+        ok: true,
+        record: updated,
+        state,
+        auditEvents: financeState.auditEvents,
+      });
+    } catch (error: any) {
+      const safe = sanitizeFinanceError(error, 'Failed to update availability record.');
+      res.status(safe.status).json({ ok: false, error: safe.message });
+    }
+  });
+
+  app.post('/api/commercial/enquiries', async (req: AuthRequest, res) => {
+    try {
+      const body = req.body ?? {};
+      if (!body.guestName || !body.propertyId || !body.roomCategoryId || !body.checkIn) {
+        return res.status(400).json({
+          ok: false,
+          error: 'guestName, propertyId, roomCategoryId, and checkIn are required.',
+        });
+      }
+      const actor = formatVerifiedOperator(req.dbUser!);
+      const created = await createEnquiryTx({
+        payload: {
+          channel: body.channel === 'WhatsApp' ? 'WhatsApp' : 'Email',
+          guestName: String(body.guestName),
+          guestEmail: String(body.guestEmail || ''),
+          guestPhone: String(body.guestPhone || ''),
+          contactVerified: Boolean(body.contactVerified),
+          propertyId: String(body.propertyId),
+          roomCategoryId: String(body.roomCategoryId),
+          checkIn: String(body.checkIn),
+          nights: Math.max(1, Number(body.nights || 1)),
+          adults: Math.max(1, Number(body.adults || 2)),
+          children: Math.max(0, Number(body.children || 0)),
+          mealPlan: body.mealPlan || 'HB',
+          assignedTo: String(body.assignedTo || actor),
+          duplicateFlag: Boolean(body.duplicateFlag),
+          quoteStatus: body.quoteStatus === 'Blocked' ? 'Blocked' : 'Draft',
+          humanApprovedToSend: false,
+          blockReason: body.blockReason ? String(body.blockReason) : undefined,
+          quotedTotalUsd:
+            typeof body.quotedTotalUsd === 'number' ? body.quotedTotalUsd : undefined,
+          supplierCostUsd:
+            typeof body.supplierCostUsd === 'number' ? body.supplierCostUsd : undefined,
+          commissionUsd:
+            typeof body.commissionUsd === 'number' ? body.commissionUsd : undefined,
+        },
+        actor,
+        userId: req.dbUser?.id ?? null,
+      });
+      const [state, financeState] = await Promise.all([getCommercialState(), getFinanceState()]);
+      res.status(201).json({
+        ok: true,
+        enquiry: created,
+        state,
+        auditEvents: financeState.auditEvents,
+      });
+    } catch (error: any) {
+      const safe = sanitizeFinanceError(error, 'Failed to create enquiry.');
+      res.status(safe.status).json({ ok: false, error: safe.message });
+    }
+  });
+
+  app.patch('/api/commercial/enquiries/:id/verify-contact', async (req: AuthRequest, res) => {
+    try {
+      const enquiryId = String(req.params.id || '').trim();
+      if (!enquiryId) {
+        return res.status(400).json({ ok: false, error: 'enquiryId is required.' });
+      }
+      const actor = formatVerifiedOperator(req.dbUser!);
+      const updated = await verifyEnquiryContactTx({ enquiryId, actor });
+      const [state, financeState] = await Promise.all([getCommercialState(), getFinanceState()]);
+      res.json({
+        ok: true,
+        enquiry: updated,
+        state,
+        auditEvents: financeState.auditEvents,
+      });
+    } catch (error: any) {
+      const safe = sanitizeFinanceError(error, 'Failed to verify enquiry contact.');
+      res.status(safe.status).json({ ok: false, error: safe.message });
+    }
+  });
+
+  app.patch('/api/commercial/enquiries/:id/approve', async (req: AuthRequest, res) => {
+    try {
+      const enquiryId = String(req.params.id || '').trim();
+      if (!enquiryId) {
+        return res.status(400).json({ ok: false, error: 'enquiryId is required.' });
+      }
+      const actor = formatVerifiedOperator(req.dbUser!);
+      const updated = await approveEnquiryQuoteTx({ enquiryId, actor });
+      const [state, financeState] = await Promise.all([getCommercialState(), getFinanceState()]);
+      res.json({
+        ok: true,
+        enquiry: updated,
+        state,
+        auditEvents: financeState.auditEvents,
+      });
+    } catch (error: any) {
+      const safe = sanitizeFinanceError(error, 'Failed to approve quotation.');
       res.status(safe.status).json({ ok: false, error: safe.message });
     }
   });
@@ -545,6 +768,8 @@ async function startServer() {
       .replace(/\b\d{7,15}@s\.whatsapp\.net\b/gi, '[REDACTED_JID]')
       .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[REDACTED_EMAIL]')
       .replace(/(\+?\d[\d\s\-()]{7,18}\d)/g, '[REDACTED_PHONE]');
+
+  app.use('/api/whatsapp', requireAuth);
 
   app.get('/api/whatsapp/bridge-status', async (_req, res) => {
     const checkedAt = new Date().toISOString();
@@ -682,7 +907,7 @@ async function startServer() {
     'Completed',
   ]);
 
-  app.patch('/api/whatsapp/accounts/:id', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/accounts/:id', requireAuth, async (req: AuthRequest, res) => {
     try {
       const accountId = String(req.params.id || '').trim();
       const bodyStr = JSON.stringify(req.body ?? {});
@@ -694,8 +919,7 @@ async function startServer() {
         });
       }
       const { status, historyScope, captureFunded, capturePaused } = req.body ?? {};
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Sales Desk)';
+      const actor = formatVerifiedOperator(req.dbUser!);
 
       const updated = await updateWhatsAppAccountTx({
         accountId,
@@ -713,7 +937,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/whatsapp/chats/:id/authorize', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/chats/:id/authorize', requireAuth, async (req: AuthRequest, res) => {
     try {
       const chatId = String(req.params.id || '').trim();
       if (typeof req.body?.authorizedForIntake !== 'boolean') {
@@ -722,8 +946,7 @@ async function startServer() {
           error: 'authorizedForIntake boolean is required.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Sales Desk)';
+      const actor = formatVerifiedOperator(req.dbUser!);
       const result = await toggleChatAuthorizationTx({
         chatId,
         authorizedForIntake: req.body.authorizedForIntake,
@@ -737,7 +960,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/intake/extract', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/intake/extract', requireAuth, async (req: AuthRequest, res) => {
     try {
       const { chatId, providerMessageId } = req.body ?? {};
       if (!chatId || !providerMessageId) {
@@ -746,8 +969,7 @@ async function startServer() {
           error: 'chatId and providerMessageId are required for idempotent extraction.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'JEV-WA-02 (Structured Intake)';
+      const actor = formatVerifiedOperator(req.dbUser!);
       const result = await extractChatIntelligenceTx({
         chatId: String(chatId),
         providerMessageId: String(providerMessageId),
@@ -761,7 +983,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/msra-enquiries/ingest', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/msra-enquiries/ingest', requireAuth, async (req: AuthRequest, res) => {
     try {
       const { rawMessage, resortCodeOverride } = req.body ?? {};
       if (!rawMessage || typeof rawMessage !== 'string' || !rawMessage.trim()) {
@@ -790,8 +1012,7 @@ async function startServer() {
         });
       }
 
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'JEV-WA-02 (MSRA Enquiries Intake)';
+      const actor = formatVerifiedOperator(req.dbUser!);
 
       const results = [];
       for (const item of parsedList) {
@@ -844,7 +1065,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/drafts/stage', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/drafts/stage', requireAuth, async (req: AuthRequest, res) => {
     try {
       const {
         customerId,
@@ -875,8 +1096,7 @@ async function startServer() {
         });
       }
 
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'SALES-02 (WhatsApp Draft Gate)';
+      const actor = formatVerifiedOperator(req.dbUser!);
 
       const staged = await stageApprovalDraftTx({
         customerId: typeof customerId === 'string' ? customerId : null,
@@ -905,7 +1125,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/whatsapp/approvals/:id', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/approvals/:id', requireAuth, async (req: AuthRequest, res) => {
     try {
       const approvalId = String(req.params.id || '').trim();
       const action = req.body?.action;
@@ -919,8 +1139,7 @@ async function startServer() {
           error: 'Valid action (approve_manual_send | mark_sent_manually | revert_draft) is required.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Commercial Sign-Off)';
+      const actor = formatVerifiedOperator(req.dbUser!);
       const updated = await reviewApprovalDraftTx({
         approvalId,
         action,
@@ -934,7 +1153,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/whatsapp/checklist/:id', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/checklist/:id', requireAuth, async (req: AuthRequest, res) => {
     try {
       const itemId = String(req.params.id || '').trim();
       const status = req.body?.status;
@@ -944,8 +1163,7 @@ async function startServer() {
           error: 'Valid checklist status (Checked | Designed | Pending | Completed) is required.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Rollout Lead)';
+      const actor = formatVerifiedOperator(req.dbUser!);
       const item = await toggleChecklistItemTx({ itemId, status, actor });
       const intel = await getWhatsAppIntelState();
       res.json({ ok: true, item, intel });
@@ -955,7 +1173,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/whatsapp/customers/:id/privacy', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/customers/:id/privacy', requireAuth, async (req: AuthRequest, res) => {
     try {
       const customerId = String(req.params.id || '').trim();
       const action = req.body?.action;
@@ -969,8 +1187,7 @@ async function startServer() {
           error: 'Valid action (toggle_pause | resolve_duplicate | scrub_extractions) is required.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Privacy & Governance)';
+      const actor = formatVerifiedOperator(req.dbUser!);
       const outcome = await updateCustomerPrivacyTx({ customerId, action, actor });
       const intel = await getWhatsAppIntelState();
       res.json({ ok: true, outcome, intel });
@@ -985,7 +1202,7 @@ async function startServer() {
     res.json(whatsappWebManager.getStatus());
   });
 
-  app.post('/api/whatsapp/web/connect', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/connect', requireAuth, async (req: AuthRequest, res) => {
     try {
       const reset = req.body?.reset === true;
       const snapshot = await whatsappWebManager.startSession({ reset });
@@ -998,7 +1215,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/web/disconnect', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/disconnect', requireAuth, async (req: AuthRequest, res) => {
     try {
       const logout = req.body?.logout === true;
       const snapshot = await whatsappWebManager.disconnect({ logout });
@@ -1011,7 +1228,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/web/refresh-groups', optionalAuth, async (_req, res) => {
+  app.post('/api/whatsapp/web/refresh-groups', requireAuth, async (_req, res) => {
     try {
       const snapshot = await whatsappWebManager.refreshGroups();
       res.json({ ok: true, ...snapshot });
@@ -1049,7 +1266,7 @@ async function startServer() {
     res.json({ ok: true, chat, messages });
   });
 
-  app.post('/api/whatsapp/web/chats/:chatKey/import', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/chats/:chatKey/import', requireAuth, async (req: AuthRequest, res) => {
     try {
       const chatKey = String(req.params.chatKey || '').trim();
       if (!/^wa_[a-f0-9]{16}$/.test(chatKey)) {
@@ -1059,8 +1276,7 @@ async function startServer() {
       if (!chat) {
         return res.status(404).json({ ok: false, error: 'Synced chat not found in active session.' });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (WhatsApp Web Sync)';
+      const actor = formatVerifiedOperator(req.dbUser!);
       const outcome = await importLiveWhatsAppChatTx({
         chatKey: chat.chatKey,
         title: chat.title,
@@ -1393,7 +1609,7 @@ async function startServer() {
   });
 
   // Live Grounded Property Intelligence (Google Search OR Google Maps on gemini-4-hydrogen)
-  app.post('/api/intel/ground', async (req, res) => {
+  app.post('/api/intel/ground', requireAuth, async (req: AuthRequest, res) => {
     try {
       const { query, mode = 'search', lat, lng } = req.body ?? {};
       if (!query || typeof query !== 'string' || !query.trim()) {
@@ -1482,7 +1698,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/chat', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
     try {
       const {
         sessionId = 'default-desk',

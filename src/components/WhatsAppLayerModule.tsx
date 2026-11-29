@@ -38,6 +38,8 @@ import {
 } from '../utils/msraEnquiryParser';
 import { WhatsAppWebQrPanel } from './WhatsAppWebQrPanel';
 import { WhatsAppConnect } from './WhatsAppLayerModule/WhatsAppConnect';
+import { hashContactSha256 } from '../utils/hash';
+import { useAuth } from '../context/AuthContext';
 
 type ProvenanceLevel = 'Verified' | 'Customer-Provided' | 'AI-Extracted' | 'Unknown';
 type AccountStatus = 'Disconnected' | 'Awaiting QR Pairing' | 'Connected' | 'Unregistered';
@@ -189,21 +191,8 @@ function maskContactIdentifier(raw: string): { masked: string; hash: string; isL
   const digits = cleaned.replace(/\D/g, '');
   const tail = digits.length >= 4 ? digits.slice(-4) : '0000';
   const masked = `******${tail}`;
-
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < cleaned.length; i++) {
-    const ch = cleaned.charCodeAt(i);
-    h1 ^= ch;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= ch;
-    h2 = Math.imul(h2, 0x85ebca6b);
-  }
-  const hex = `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0)
-    .toString(16)
-    .padStart(4, '0')
-    .slice(0, 4)}`;
-  return { masked, hash: `wa_${hex}`, isLid };
+  const hash = hashContactSha256(cleaned, 'wa_', 16);
+  return { masked, hash, isLid };
 }
 
 function scrubRawContactText(input: string): string {
@@ -333,6 +322,7 @@ export function WhatsAppLayerModule({
   onDraftStaged,
   getIdToken,
 }: WhatsAppLayerModuleProps) {
+  const { user, signInWithGoogle } = useAuth();
   const [subTab, setSubTab] = useState<'qr_sync' | 'rollout' | 'intake' | 'customers' | 'composer'>('qr_sync');
   const [intel, setIntel] = useState<WhatsAppIntelState | null>(null);
   const [loadingIntel, setLoadingIntel] = useState(true);
@@ -364,20 +354,25 @@ export function WhatsAppLayerModule({
   const [customDraftText, setCustomDraftText] = useState<string>('');
 
   const authHeaders = useCallback(async () => {
-    const headers = new Headers({ 'Content-Type': 'application/json' });
-    try {
-      const token = await getIdToken();
-      if (token) headers.set('Authorization', `Bearer ${token}`);
-    } catch {
-      // Optional auth
+    const token = await getIdToken();
+    if (!token) {
+      throw new Error('Authentication required. Please sign in with Google in the top bar.');
     }
-    return headers;
+    return new Headers({
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    });
   }, [getIdToken]);
 
   const loadIntel = useCallback(async () => {
+    if (!user) {
+      setLoadingIntel(false);
+      return;
+    }
     setLoadingIntel(true);
     try {
-      const res = await fetch('/api/whatsapp/intel');
+      const headers = await authHeaders();
+      const res = await fetch('/api/whatsapp/intel', { headers });
       if (res.ok) {
         const data: WhatsAppIntelState = await res.json();
         setIntel(data);
@@ -390,12 +385,14 @@ export function WhatsAppLayerModule({
     } finally {
       setLoadingIntel(false);
     }
-  }, []);
+  }, [user, authHeaders]);
 
   const probeBridge = useCallback(async () => {
+    if (!user) return;
     setProbing(true);
     try {
-      const res = await fetch('/api/whatsapp/bridge-status');
+      const headers = await authHeaders();
+      const res = await fetch('/api/whatsapp/bridge-status', { headers });
       if (res.ok) {
         const data: BridgeStatusResponse = await res.json();
         setBridgeStatus(data);
@@ -420,11 +417,11 @@ export function WhatsAppLayerModule({
     } finally {
       setProbing(false);
     }
-  }, []);
+  }, [user, authHeaders]);
 
   useEffect(() => {
-    loadIntel();
-    probeBridge();
+    void loadIntel();
+    void probeBridge();
   }, [loadIntel, probeBridge]);
 
   const accounts = intel?.accounts ?? [];
@@ -901,6 +898,24 @@ export function WhatsAppLayerModule({
 
   return (
     <div className="space-y-6">
+      {!user && (
+        <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-amber-950">
+            <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              WhatsApp Web QR sync, Customer Intelligence records, and draft approval endpoints require operator sign-in.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={signInWithGoogle}
+            className="px-3.5 py-2 rounded-lg bg-teal-900 text-white text-xs font-medium hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            Sign in with Google
+          </button>
+        </div>
+      )}
+
       {/* 4-Column Executive KPI & Governance Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1.5">

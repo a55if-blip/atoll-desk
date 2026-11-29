@@ -14,6 +14,7 @@ import {
   Unlink,
   Users,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 export type WaWebStatus = 'disconnected' | 'connecting' | 'qr_ready' | 'connected' | 'error';
 
@@ -92,6 +93,7 @@ export function WhatsAppWebQrPanel({
   onImportedChat,
   onSendMessageToMsraParser,
 }: WhatsAppWebQrPanelProps) {
+  const { user } = useAuth();
   const [waStatus, setWaStatus] = useState<WaWebStatusPayload | null>(null);
   const [chats, setChats] = useState<LiveWhatsAppChat[]>([]);
   const [selectedChatKey, setSelectedChatKey] = useState<string | null>(null);
@@ -103,22 +105,26 @@ export function WhatsAppWebQrPanel({
   const [panelNotice, setPanelNotice] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
 
   const fetchStatus = useCallback(async () => {
+    if (!user) return;
     try {
-      const res = await fetch('/api/whatsapp/web/status');
+      const headers = await authHeaders();
+      const res = await fetch('/api/whatsapp/web/status', { headers });
       if (!res.ok) return;
       const data: WaWebStatusPayload = await res.json();
       setWaStatus(data);
     } catch {
       // Transient polling error ignored
     }
-  }, []);
+  }, [user, authHeaders]);
 
   const fetchChats = useCallback(async () => {
+    if (!user) return;
     try {
+      const headers = await authHeaders();
       const params = new URLSearchParams();
       if (chatFilter !== 'all') params.set('filter', chatFilter);
       if (chatSearch.trim()) params.set('q', chatSearch.trim());
-      const res = await fetch(`/api/whatsapp/web/chats?${params.toString()}`);
+      const res = await fetch(`/api/whatsapp/web/chats?${params.toString()}`, { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (data.status) setWaStatus(data.status);
@@ -132,12 +138,16 @@ export function WhatsAppWebQrPanel({
     } catch {
       // Ignore transient poll errors
     }
-  }, [chatFilter, chatSearch]);
+  }, [user, authHeaders, chatFilter, chatSearch]);
 
   const fetchMessages = useCallback(async (chatKey: string) => {
+    if (!user) return;
     setLoadingMessages(true);
     try {
-      const res = await fetch(`/api/whatsapp/web/chats/${encodeURIComponent(chatKey)}/messages`);
+      const headers = await authHeaders();
+      const res = await fetch(`/api/whatsapp/web/chats/${encodeURIComponent(chatKey)}/messages`, {
+        headers,
+      });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.messages)) {
@@ -148,16 +158,18 @@ export function WhatsAppWebQrPanel({
     } finally {
       setLoadingMessages(false);
     }
-  }, []);
+  }, [user, authHeaders]);
 
   // Initial status & chat hydration
   useEffect(() => {
+    if (!user) return;
     void fetchStatus();
     void fetchChats();
-  }, [fetchStatus, fetchChats]);
+  }, [user, fetchStatus, fetchChats]);
 
   // Auto-poll QR code rotation & connection state while pairing, and sync chats once connected
   useEffect(() => {
+    if (!user) return undefined;
     const status = waStatus?.status;
     if (status === 'connecting' || status === 'qr_ready') {
       const id = window.setInterval(() => {
@@ -173,15 +185,15 @@ export function WhatsAppWebQrPanel({
       return () => window.clearInterval(id);
     }
     return undefined;
-  }, [waStatus?.status, fetchStatus, fetchChats]);
+  }, [user, waStatus?.status, fetchStatus, fetchChats]);
 
   useEffect(() => {
-    if (selectedChatKey && waStatus?.status === 'connected') {
+    if (user && selectedChatKey && waStatus?.status === 'connected') {
       void fetchMessages(selectedChatKey);
     } else if (!selectedChatKey) {
       setMessages([]);
     }
-  }, [selectedChatKey, waStatus?.status, waStatus?.syncStats?.messagesCount, fetchMessages]);
+  }, [user, selectedChatKey, waStatus?.status, waStatus?.syncStats?.messagesCount, fetchMessages]);
 
   const handleStartPairing = async (reset = false) => {
     setBusyAction(reset ? 'reset' : 'connect');

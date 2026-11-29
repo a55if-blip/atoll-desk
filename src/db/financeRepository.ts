@@ -21,7 +21,9 @@ import type {
   TreasuryAccount,
 } from '../types/atoll.ts';
 
-const REFERENCE_TODAY = '2026-11-29';
+function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -31,7 +33,7 @@ function nowStamp(): string {
   const d = new Date();
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${REFERENCE_TODAY} ${hh}:${mm}`;
+  return `${getTodayIsoDate()} ${hh}:${mm}`;
 }
 
 function formatUsd(val: number): string {
@@ -784,7 +786,7 @@ export async function postJournalEntryTx(payload: {
     const id = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
     memoryFinance.journals.push({
       id,
-      date: REFERENCE_TODAY,
+      date: getTodayIsoDate(),
       reference: payload.reference.trim().slice(0, 80),
       memo: payload.memo.trim().slice(0, 300),
       postedBy: 'FIN-01 (General Ledger)',
@@ -813,7 +815,7 @@ export async function postJournalEntryTx(payload: {
     const id = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getTodayIsoDate(),
       reference: payload.reference.trim().slice(0, 80),
       memo: payload.memo.trim().slice(0, 300),
       postedBy: 'FIN-01 (General Ledger)',
@@ -863,7 +865,7 @@ export async function reverseJournalEntryTx(payload: {
     const revId = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
     memoryFinance.journals.push({
       id: revId,
-      date: REFERENCE_TODAY,
+      date: getTodayIsoDate(),
       reference: `REV-${target.reference}`,
       memo: `Formal reversal of ${target.id}: ${target.memo}`,
       postedBy: 'FIN-01 (Immutable Reversal Engine)',
@@ -911,7 +913,7 @@ export async function reverseJournalEntryTx(payload: {
     const revId = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id: revId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getTodayIsoDate(),
       reference: `REV-${target.reference}`,
       memo: `Formal reversal of ${target.id}: ${target.memo}`,
       postedBy: 'FIN-01 (Immutable Reversal Engine)',
@@ -1016,7 +1018,7 @@ export async function createBookingFinanceTx(payload: {
     });
     memoryFinance.journals.push({
       id: journalId,
-      date: REFERENCE_TODAY,
+      date: getTodayIsoDate(),
       reference: `${bookingRef}-INV`,
       memo: `Booking ${bookingRef} (${payload.propertyName}) — Guest AR, Resort AP & Commission`,
       postedBy: 'FIN-02 / FIN-03',
@@ -1062,7 +1064,7 @@ export async function createBookingFinanceTx(payload: {
 
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getTodayIsoDate(),
       reference: `${bookingRef}-INV`,
       memo: `Booking ${bookingRef} (${payload.propertyName}) — Guest AR, Resort AP & Commission`,
       postedBy: 'FIN-02 / FIN-03',
@@ -1113,7 +1115,7 @@ export async function recordGuestPaymentTx(payload: {
     const journalId = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
     memoryFinance.journals.push({
       id: journalId,
-      date: REFERENCE_TODAY,
+      date: getTodayIsoDate(),
       reference: `${payload.bookingRef}-AR-CLR`,
       memo: `Guest payment collected for ${payload.bookingRef} (${link.guestName})`,
       postedBy: 'FIN-05 (Payment Allocation)',
@@ -1165,7 +1167,7 @@ export async function recordGuestPaymentTx(payload: {
     const journalId = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getTodayIsoDate(),
       reference: `${payload.bookingRef}-AR-CLR`,
       memo: `Guest payment collected for ${payload.bookingRef} (${link.guestName})`,
       postedBy: 'FIN-05 (Payment Allocation)',
@@ -1246,7 +1248,7 @@ export async function settleSupplierPayableTx(payload: {
     const journalId = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
     memoryFinance.journals.push({
       id: journalId,
-      date: REFERENCE_TODAY,
+      date: getTodayIsoDate(),
       reference: `${payload.bookingRef}-AP-SET`,
       memo: `Human-approved resort settlement for ${payload.bookingRef} (${link.supplierName})`,
       postedBy: 'FIN-03 (Accounts Payable)',
@@ -1298,7 +1300,7 @@ export async function settleSupplierPayableTx(payload: {
     const journalId = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getTodayIsoDate(),
       reference: `${payload.bookingRef}-AP-SET`,
       memo: `Human-approved resort settlement for ${payload.bookingRef} (${link.supplierName})`,
       postedBy: 'FIN-03 (Accounts Payable)',
@@ -1454,7 +1456,7 @@ export async function executeRefundCaseTx(payload: {
     const amount = round2(Number(rf.refundableAmountUsd));
     memoryFinance.journals.push({
       id: journalId,
-      date: REFERENCE_TODAY,
+      date: getTodayIsoDate(),
       reference: `${rf.id}-EXEC`,
       memo: `Idempotent refund payout ${rf.id} (${rf.guestName}) via ${rf.channel}`,
       postedBy: 'FIN-07 (Refund Assessment)',
@@ -1534,7 +1536,7 @@ export async function executeRefundCaseTx(payload: {
 
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getTodayIsoDate(),
       reference: `${rf.id}-EXEC`,
       memo: `Idempotent refund payout ${rf.id} (${rf.guestName}) via ${rf.channel}`,
       postedBy: 'FIN-07 (Refund Assessment)',

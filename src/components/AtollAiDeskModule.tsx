@@ -108,8 +108,13 @@ export function AtollAiDeskModule({
 
     try {
       const token = await getIdToken();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers.Authorization = `Bearer ${token}`;
+      if (!token) {
+        throw new Error('Authentication required. Please sign in with Google to use Atoll AI Desk.');
+      }
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      };
 
       const res = await fetch('/api/chat', {
         method: 'POST',

@@ -134,10 +134,12 @@ export interface WhatsAppIntelState {
   };
 }
 
-const REFERENCE_DATE = '2026-11-29';
+function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 function stampUtc(): string {
-  return `${REFERENCE_DATE} ${new Date().toISOString().slice(11, 16)} UTC`;
+  return `${getTodayIsoDate()} ${new Date().toISOString().slice(11, 16)} UTC`;
 }
 
 export function scrubRawPii(input: string): string {
@@ -1471,7 +1473,7 @@ export async function updateCustomerPrivacyTx(payload: {
       };
     } else if (payload.action === 'resolve_duplicate') {
       cust.duplicateReviewFlag = false;
-      cust.duplicateNote = `Reviewed and kept distinct by ${payload.actor} on ${REFERENCE_DATE}.`;
+      cust.duplicateNote = `Reviewed and kept distinct by ${payload.actor} on ${getTodayIsoDate()}.`;
       outcome = {
         customerId: cust.id,
         maskedWhatsapp: cust.maskedWhatsapp,
@@ -1525,7 +1527,7 @@ export async function updateCustomerPrivacyTx(payload: {
           .update(ciCustomers)
           .set({
             duplicateReviewFlag: false,
-            duplicateNote: `Reviewed and kept distinct by ${payload.actor} on ${REFERENCE_DATE}.`,
+            duplicateNote: `Reviewed and kept distinct by ${payload.actor} on ${getTodayIsoDate()}.`,
             updatedAt: new Date(),
           })
           .where(eq(ciCustomers.id, payload.customerId));
@@ -1664,7 +1666,7 @@ export async function ingestMsraEnquiryTx(payload: {
         preferencesNote: `${safeResort} · ${safeVilla} · ${payload.occupancyLabel}${
           safeNotes ? ` · Notes: ${safeNotes}` : ''
         }`.slice(0, 400),
-        nextFollowUp: REFERENCE_DATE,
+        nextFollowUp: getTodayIsoDate(),
       });
     }
 
@@ -1816,7 +1818,7 @@ export async function ingestMsraEnquiryTx(payload: {
           preferencesNote: `${safeResort} · ${safeVilla} · ${payload.occupancyLabel}${
             safeNotes ? ` · Notes: ${safeNotes}` : ''
           }`.slice(0, 400),
-          nextFollowUp: REFERENCE_DATE,
+          nextFollowUp: getTodayIsoDate(),
         });
       }
 
@@ -1992,7 +1994,7 @@ export async function importLiveWhatsAppChatTx(payload: {
           authorizedBy: payload.actor,
           capturePaused: false,
           preferencesNote: `Imported from Live WhatsApp Web QR Sync (${payload.isGroup ? 'Group' : 'Direct'}).`,
-          nextFollowUp: REFERENCE_DATE,
+          nextFollowUp: getTodayIsoDate(),
         });
       }
       const chatId = `CI-WA-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -2084,7 +2086,7 @@ export async function importLiveWhatsAppChatTx(payload: {
           authorizedBy: payload.actor,
           capturePaused: false,
           preferencesNote: `Imported from Live WhatsApp Web QR Sync (${payload.isGroup ? 'Group' : 'Direct'}).`,
-          nextFollowUp: REFERENCE_DATE,
+          nextFollowUp: getTodayIsoDate(),
         });
       }
 
