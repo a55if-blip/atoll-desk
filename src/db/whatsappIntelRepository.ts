@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { asc, desc, eq } from 'drizzle-orm';
-import { db, withTransientDbRetry } from './index.ts';
+import { db, isDatabaseConfigured, withTransientDbRetry } from './index.ts';
 import {
   ciAiExtractions,
   ciApprovalRecords,
@@ -574,7 +574,77 @@ const SEED_CHECKLIST = [
 
 let intelSeedPromise: Promise<void> | null = null;
 
+const memoryIntel = {
+  initialized: false,
+  accounts: [] as WhatsAppAccountDto[],
+  customers: [] as CiCustomerDto[],
+  chats: [] as CiWhatsappChatDto[],
+  extractions: [] as CiAiExtractionDto[],
+  approvals: [] as CiApprovalRecordDto[],
+  checklist: [] as CiChecklistItemDto[],
+  nextExtractionId: 1,
+};
+
+function ensureMemoryIntelSeeded() {
+  if (memoryIntel.initialized) return;
+  const nowIso = new Date().toISOString();
+  memoryIntel.accounts = SEED_ACCOUNTS.map((a) => ({
+    id: a.id,
+    provider: a.provider,
+    accountLabel: a.accountLabel,
+    maskedNumber: a.maskedNumber,
+    connectionMode: a.connectionMode,
+    status: a.status as AccountStatus,
+    historyScope: a.historyScope as HistoryScope,
+    captureFunded: a.captureFunded,
+    capturePaused: a.capturePaused,
+    webhookEvents: safeJsonArray(a.webhookEventsJson),
+    lastCheckedAt: a.lastCheckedAt,
+  }));
+  memoryIntel.customers = SEED_CUSTOMERS.map((c) => ({
+    ...c,
+    emailProvenance: c.emailProvenance as ProvenanceLevel,
+    countryProvenance: c.countryProvenance as ProvenanceLevel,
+  }));
+  memoryIntel.chats = SEED_CHATS.map((ch) => ({ ...ch }));
+  memoryIntel.extractions = SEED_EXTRACTIONS.map((ex, idx) => ({
+    id: idx + 1,
+    customerId: ex.customerId,
+    chatId: ex.chatId,
+    providerMessageId: ex.providerMessageId,
+    resortName: ex.resortName,
+    resortProvenance: ex.resortProvenance as ProvenanceLevel,
+    checkIn: ex.checkIn,
+    checkOut: ex.checkOut,
+    guestsSummary: ex.guestsSummary,
+    villaCategory: ex.villaCategory,
+    mealPlan: ex.mealPlan,
+    transfers: ex.transfers,
+    budgetUsd: ex.budgetUsd,
+    missingFields: safeJsonArray(ex.missingFieldsJson),
+    confidencePct: ex.confidencePct,
+    sourceExcerpt: ex.sourceExcerpt,
+    createdAt: nowIso,
+  }));
+  memoryIntel.nextExtractionId = memoryIntel.extractions.length + 1;
+  memoryIntel.approvals = SEED_APPROVALS.map((ap) => ({
+    ...ap,
+    deliveryStatus: ap.deliveryStatus as DeliveryStatus,
+    rawContactPersisted: false as const,
+    createdAt: nowIso,
+  }));
+  memoryIntel.checklist = SEED_CHECKLIST.map((ck) => ({
+    ...ck,
+    status: ck.status as ChecklistStatus,
+  }));
+  memoryIntel.initialized = true;
+}
+
 export async function ensureWhatsAppIntelSeeded(): Promise<void> {
+  if (!isDatabaseConfigured()) {
+    ensureMemoryIntelSeeded();
+    return;
+  }
   if (intelSeedPromise) {
     return intelSeedPromise;
   }
@@ -606,6 +676,24 @@ export async function ensureWhatsAppIntelSeeded(): Promise<void> {
 
 export async function getWhatsAppIntelState(): Promise<WhatsAppIntelState> {
   await ensureWhatsAppIntelSeeded();
+
+  if (!isDatabaseConfigured()) {
+    return {
+      accounts: [...memoryIntel.accounts].sort((a, b) => a.id.localeCompare(b.id)),
+      customers: [...memoryIntel.customers].sort((a, b) => a.id.localeCompare(b.id)),
+      chats: [...memoryIntel.chats].sort((a, b) => a.id.localeCompare(b.id)),
+      extractions: [...memoryIntel.extractions].sort((a, b) => b.id - a.id),
+      approvals: [...memoryIntel.approvals].reverse(),
+      checklist: [...memoryIntel.checklist].sort((a, b) => a.id.localeCompare(b.id)),
+      rolloutConfig: {
+        selectedNumberPolicy: 'existing',
+        historyImportPolicy: 'selected',
+        humanApprovedToSendDefault: false,
+        rawContactPersisted: false,
+        neverStoreQrOrSessionSecrets: true,
+      },
+    };
+  }
 
   return await withTransientDbRetry(async () => {
     const [accRows, custRows, chatRows, extRows, aprRows, chkRows] = await Promise.all([
@@ -731,6 +819,46 @@ export async function updateWhatsAppAccountTx(payload: {
 }) {
   await ensureWhatsAppIntelSeeded();
 
+  if (!isDatabaseConfigured()) {
+    const prev = memoryIntel.accounts.find((a) => a.id === payload.accountId);
+    if (!prev) throw new Error('WhatsApp connector account not found.');
+    const nextStatus = payload.status ?? prev.status;
+    const nextScope = payload.historyScope ?? prev.historyScope;
+    const nextFunded =
+      typeof payload.captureFunded === 'boolean' ? payload.captureFunded : prev.captureFunded;
+    const nextPaused =
+      typeof payload.capturePaused === 'boolean' ? payload.capturePaused : prev.capturePaused;
+    prev.status = nextStatus;
+    prev.historyScope = nextScope;
+    prev.captureFunded = nextFunded;
+    prev.capturePaused = nextPaused;
+    prev.lastCheckedAt = stampUtc();
+
+    if (payload.accountId === 'wa-acc-werify' && nextStatus === 'Connected') {
+      const chk4 = memoryIntel.checklist.find((c) => c.id === 'CHK-04');
+      if (chk4) chk4.status = 'Completed';
+    }
+    if (payload.accountId === 'wa-acc-werify' && nextFunded) {
+      const chk7 = memoryIntel.checklist.find((c) => c.id === 'CHK-07');
+      if (chk7) chk7.status = 'Completed';
+    }
+    const updatedMem = {
+      provider: prev.provider,
+      maskedNumber: prev.maskedNumber,
+      status: nextStatus,
+      historyScope: nextScope,
+      captureFunded: nextFunded,
+      capturePaused: nextPaused,
+    };
+    await insertAuditEventRow({
+      actor: payload.actor,
+      domain: 'Governance',
+      action: `Updated ${updatedMem.provider} Connector (${updatedMem.maskedNumber})`,
+      detail: `Status: ${updatedMem.status} · Scope: ${updatedMem.historyScope} · Funded: ${updatedMem.captureFunded} · Paused: ${updatedMem.capturePaused}. Zero QR/session secrets stored.`,
+    });
+    return updatedMem;
+  }
+
   const updated = await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
       const existing = await tx
@@ -802,6 +930,31 @@ export async function toggleChatAuthorizationTx(payload: {
 }) {
   await ensureWhatsAppIntelSeeded();
 
+  if (!isDatabaseConfigured()) {
+    const chat = memoryIntel.chats.find((c) => c.id === payload.chatId);
+    if (!chat) throw new Error('WhatsApp chat thread not found.');
+    chat.authorizedForIntake = payload.authorizedForIntake;
+    chat.authorizedBy = payload.authorizedForIntake ? payload.actor : null;
+    const cust = memoryIntel.customers.find((cu) => cu.id === chat.customerId);
+    if (cust) {
+      cust.authorizedChat = payload.authorizedForIntake;
+      cust.authorizedBy = payload.authorizedForIntake ? payload.actor : null;
+    }
+    const result = {
+      chatId: chat.id,
+      maskedRef: chat.maskedRef,
+      threadTitle: chat.threadTitle,
+      authorizedForIntake: payload.authorizedForIntake,
+    };
+    await insertAuditEventRow({
+      actor: payload.actor,
+      domain: 'Governance',
+      action: `${result.authorizedForIntake ? 'Authorized' : 'Paused'} Selected Chat ${result.chatId}`,
+      detail: `Ref ${result.maskedRef} (${result.threadTitle}) — selected-history scope enforced; raw_contact_persisted=false.`,
+    });
+    return result;
+  }
+
   const result = await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
       const rows = await tx
@@ -858,6 +1011,89 @@ export async function extractChatIntelligenceTx(payload: {
   const safeMsgId = payload.providerMessageId.replace(/[^a-zA-Z0-9._:-]/g, '').slice(0, 96);
   if (!safeMsgId) {
     throw new Error('A valid providerMessageId is required for idempotent deduplication.');
+  }
+
+  if (!isDatabaseConfigured()) {
+    const chat = memoryIntel.chats.find((c) => c.id === payload.chatId);
+    if (!chat) throw new Error('WhatsApp chat thread not found.');
+    if (!chat.authorizedForIntake) {
+      throw new Error(
+        'Selected-history guard: authorize this chat for intake before running JEV extraction.'
+      );
+    }
+    const cust = memoryIntel.customers.find((cu) => cu.id === chat.customerId);
+    if (cust?.capturePaused) {
+      throw new Error('Capture is paused for this customer profile. Resume capture before extracting.');
+    }
+    const existing = memoryIntel.extractions.find((ex) => ex.providerMessageId === safeMsgId);
+    if (existing) {
+      await insertAuditEventRow({
+        actor: payload.actor,
+        domain: 'Sales',
+        action: `Deduplicated JEV Intake (${safeMsgId})`,
+        detail: `Chat ${chat.id} (${chat.maskedRef}) · provider_message_id=${safeMsgId} · provenance=AI-Extracted · raw_contact_persisted=false.`,
+      });
+      return { deduplicated: true, extractionId: existing.id, chat };
+    }
+    const preview = scrubRawPii(chat.lastMessagePreview);
+    const lower = `${chat.threadTitle} ${preview}`.toLowerCase();
+    const resortName = lower.includes('milaidhoo')
+      ? 'Milaidhoo Maldives'
+      : lower.includes('soneva')
+      ? 'Soneva Fushi'
+      : lower.includes('patina')
+      ? 'Patina Maldives, Fari Islands'
+      : lower.includes('joali')
+      ? 'JOALI Maldives'
+      : 'Maldives Luxury Resort (TBD)';
+    const mealPlan = lower.includes('all inclusive') || lower.includes(' ai')
+      ? 'AI'
+      : lower.includes('full board') || lower.includes(' fb')
+      ? 'FB'
+      : lower.includes('half board') || lower.includes(' hb')
+      ? 'HB'
+      : 'Unknown';
+    const transfers = lower.includes('seaplane')
+      ? 'Seaplane (Round-trip MLE)'
+      : lower.includes('speedboat') || lower.includes('yacht')
+      ? 'Luxury Speedboat (MLE)'
+      : 'Pending Transfer Confirmation';
+    const missing: string[] = [];
+    if (mealPlan === 'Unknown') missing.push('Preferred meal plan (BB/HB/FB/AI)');
+    missing.push('Positive resort availability confirmation (Available)');
+    missing.push('Verified supplier contract rate within RATE_TTL_DAYS = 14');
+
+    const extractionId = memoryIntel.nextExtractionId++;
+    memoryIntel.extractions.push({
+      id: extractionId,
+      customerId: chat.customerId,
+      chatId: chat.id,
+      providerMessageId: safeMsgId,
+      resortName,
+      resortProvenance: 'AI-Extracted',
+      checkIn: '2026-12-15',
+      checkOut: '2026-12-20',
+      guestsSummary: lower.includes('children') ? '2 Adults, 2 Children' : '2 Adults',
+      villaCategory: lower.includes('water')
+        ? 'Overwater Pool Villa'
+        : lower.includes('2br') || lower.includes('2-bedroom')
+        ? '2-Bedroom Beach Pool Villa'
+        : 'Pool Villa (Category Pending)',
+      mealPlan,
+      transfers,
+      budgetUsd: null,
+      missingFields: missing,
+      confidencePct: 86,
+      sourceExcerpt: preview.slice(0, 240),
+      createdAt: new Date().toISOString(),
+    });
+    await insertAuditEventRow({
+      actor: payload.actor,
+      domain: 'Sales',
+      action: `Extracted Structured Enquiry #${extractionId}`,
+      detail: `Chat ${chat.id} (${chat.maskedRef}) · provider_message_id=${safeMsgId} · provenance=AI-Extracted · raw_contact_persisted=false.`,
+    });
+    return { deduplicated: false, extractionId, chat };
   }
 
   const outcome = await withTransientDbRetry(() =>
@@ -994,6 +1230,46 @@ export async function stageApprovalDraftTx(payload: {
   const safeBody = scrubRawPii(payload.draftBody).slice(0, 1500);
   const draftId = `WAD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
+  if (!isDatabaseConfigured()) {
+    memoryIntel.approvals.push({
+      id: draftId,
+      customerId: payload.customerId || null,
+      chatId: payload.chatId || null,
+      contactHash: safeHash,
+      maskedRef: safeMasked,
+      threadLabel: safeLabel,
+      propertyName: safeProp,
+      draftText: safeBody,
+      luxuryUsdTotal:
+        typeof payload.luxuryUsdTotal === 'number' && Number.isFinite(payload.luxuryUsdTotal)
+          ? payload.luxuryUsdTotal
+          : null,
+      rateGateStatus: (payload.rateGateStatus || 'VERIFIED (MV-TAX-2025-V1)').slice(0, 80),
+      availabilityGateStatus: (
+        payload.availabilityGateStatus || 'BLOCKED_UNCONFIRMED_AVAILABILITY'
+      ).slice(0, 80),
+      humanApprovedToSend: false,
+      approvedBy: null,
+      approvedAt: null,
+      deliveryStatus: 'Draft Staged',
+      rawContactPersisted: false,
+      createdAt: new Date().toISOString(),
+    });
+    await insertAuditEventRow({
+      actor: payload.actor,
+      domain: 'Sales',
+      action: `Staged WhatsApp Draft ${draftId} (Draft-Only)`,
+      detail: `Ref ${safeMasked} (${safeHash}) for ${safeProp}. human_approved_to_send=false, raw_contact_persisted=false.`,
+    });
+    return {
+      draftId,
+      contactHash: safeHash,
+      maskedRef: safeMasked,
+      human_approved_to_send: false as const,
+      raw_contact_persisted: false as const,
+    };
+  }
+
   await withTransientDbRetry(async () => {
     await db.insert(ciApprovalRecords).values({
       id: draftId,
@@ -1042,6 +1318,41 @@ export async function reviewApprovalDraftTx(payload: {
   actor: string;
 }) {
   await ensureWhatsAppIntelSeeded();
+
+  if (!isDatabaseConfigured()) {
+    const record = memoryIntel.approvals.find((a) => a.id === payload.approvalId);
+    if (!record) throw new Error('Approval draft record not found.');
+    if (payload.action === 'mark_sent_manually' && !record.humanApprovedToSend) {
+      throw new Error(
+        'Human commercial approval is mandatory before logging manual WhatsApp delivery.'
+      );
+    }
+    const now = stampUtc();
+    const nextApproved =
+      payload.action === 'approve_manual_send' || payload.action === 'mark_sent_manually';
+    const nextStatus: DeliveryStatus =
+      payload.action === 'approve_manual_send'
+        ? 'Human Approved (Manual Send Ready)'
+        : payload.action === 'mark_sent_manually'
+        ? 'Sent Manually & Logged'
+        : 'Draft Staged';
+    record.humanApprovedToSend = nextApproved;
+    record.approvedBy = nextApproved ? payload.actor : null;
+    record.approvedAt = nextApproved ? now : null;
+    record.deliveryStatus = nextStatus;
+    const updatedMem = {
+      id: record.id,
+      maskedRef: record.maskedRef,
+      deliveryStatus: nextStatus,
+    };
+    await insertAuditEventRow({
+      actor: payload.actor,
+      domain: 'Sales',
+      action: `Approval Queue ${updatedMem.id} → ${updatedMem.deliveryStatus}`,
+      detail: `Ref ${updatedMem.maskedRef} updated by ${payload.actor}. Manual WhatsApp delivery only; zero autonomous dispatch.`,
+    });
+    return updatedMem;
+  }
 
   const updated = await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
@@ -1100,6 +1411,19 @@ export async function toggleChecklistItemTx(payload: {
 }) {
   await ensureWhatsAppIntelSeeded();
 
+  if (!isDatabaseConfigured()) {
+    const row = memoryIntel.checklist.find((c) => c.id === payload.itemId);
+    if (!row) throw new Error('Rollout checklist item not found.');
+    row.status = payload.status;
+    await insertAuditEventRow({
+      actor: payload.actor,
+      domain: 'Governance',
+      action: `Rollout Checklist ${row.id} → ${payload.status}`,
+      detail: row.title,
+    });
+    return { id: row.id, title: row.title, status: payload.status };
+  }
+
   const item = await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
       const rows = await tx
@@ -1133,6 +1457,46 @@ export async function updateCustomerPrivacyTx(payload: {
   actor: string;
 }) {
   await ensureWhatsAppIntelSeeded();
+
+  if (!isDatabaseConfigured()) {
+    const cust = memoryIntel.customers.find((c) => c.id === payload.customerId);
+    if (!cust) throw new Error('Customer intelligence profile not found.');
+    let outcome: { customerId: string; maskedWhatsapp: string; summary: string };
+    if (payload.action === 'toggle_pause') {
+      cust.capturePaused = !cust.capturePaused;
+      outcome = {
+        customerId: cust.id,
+        maskedWhatsapp: cust.maskedWhatsapp,
+        summary: cust.capturePaused ? 'Paused WhatsApp capture' : 'Resumed WhatsApp capture',
+      };
+    } else if (payload.action === 'resolve_duplicate') {
+      cust.duplicateReviewFlag = false;
+      cust.duplicateNote = `Reviewed and kept distinct by ${payload.actor} on ${REFERENCE_DATE}.`;
+      outcome = {
+        customerId: cust.id,
+        maskedWhatsapp: cust.maskedWhatsapp,
+        summary: 'Human duplicate identity review completed (kept distinct)',
+      };
+    } else {
+      memoryIntel.extractions = memoryIntel.extractions.filter(
+        (ex) => ex.customerId !== payload.customerId
+      );
+      cust.capturePaused = true;
+      cust.preferencesNote = '[REDACTED BY DATA DELETION / CORRECTION REQUEST]';
+      outcome = {
+        customerId: cust.id,
+        maskedWhatsapp: cust.maskedWhatsapp,
+        summary: 'Scrubbed AI extractions & paused capture per data deletion request',
+      };
+    }
+    await insertAuditEventRow({
+      actor: payload.actor,
+      domain: 'Governance',
+      action: `Customer Privacy Action (${outcome.customerId})`,
+      detail: `${outcome.summary} for ${outcome.maskedWhatsapp}.`,
+    });
+    return outcome;
+  }
 
   const outcome = await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
@@ -1244,6 +1608,152 @@ export async function ingestMsraEnquiryTx(payload: {
   const safeDedupeKey =
     payload.dedupeKey.replace(/[^a-zA-Z0-9._:-]/g, '').slice(0, 96) ||
     `wamid.msra.${crypto.randomBytes(6).toString('hex')}`;
+
+  if (!isDatabaseConfigured()) {
+    const existingExt = memoryIntel.extractions.find(
+      (ex) => ex.providerMessageId === safeDedupeKey
+    );
+    if (existingExt) {
+      const dedupeOutcome = {
+        deduplicated: true,
+        customerId: existingExt.customerId,
+        chatId: existingExt.chatId,
+        extractionId: existingExt.id,
+        approvalId: null as string | null,
+        contactSaveName: safeContactSaveName,
+      };
+      await insertAuditEventRow({
+        actor: payload.actor,
+        domain: 'Sales',
+        action: `Deduplicated MSRA Enquiries Intake (${safeContactSaveName})`,
+        detail: `Group: MSRA Enquiries · Ref ${safeMaskedPhone} (${safeHash}) · ${safeResort} (${safeVilla}, ${payload.checkIn}–${payload.checkOut}, ${payload.occupancyLabel}). human_approved_to_send=false, raw_contact_persisted=false.`,
+      });
+      return dedupeOutcome;
+    }
+
+    let cust = memoryIntel.customers.find((c) => c.contactHash === safeHash);
+    let customerId: string;
+    if (cust) {
+      customerId = cust.id;
+      cust.displayLabel = safeContactSaveName;
+      if (safeCountry !== 'Unknown') {
+        cust.country = safeCountry;
+        cust.countryProvenance = 'Customer-Provided';
+      }
+      cust.preferencesNote = `${safeResort} · ${safeVilla} · ${payload.occupancyLabel}${
+        safeNotes ? ` · Notes: ${safeNotes}` : ''
+      }`.slice(0, 400);
+    } else {
+      customerId = `CI-CUST-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      memoryIntel.customers.push({
+        id: customerId,
+        displayLabel: safeContactSaveName,
+        maskedWhatsapp: safeMaskedPhone,
+        contactHash: safeHash,
+        maskedEmail: safeMaskedEmail,
+        emailProvenance: safeMaskedEmail.includes('@') ? 'Customer-Provided' : 'Unknown',
+        country: safeCountry,
+        countryProvenance: safeCountry !== 'Unknown' ? 'Customer-Provided' : 'Unknown',
+        assignedAgent: 'Mohamed Asif (Sales Desk)',
+        customerStatus: 'New',
+        duplicateReviewFlag: false,
+        duplicateNote: null,
+        authorizedChat: true,
+        authorizedBy: payload.actor,
+        capturePaused: false,
+        preferencesNote: `${safeResort} · ${safeVilla} · ${payload.occupancyLabel}${
+          safeNotes ? ` · Notes: ${safeNotes}` : ''
+        }`.slice(0, 400),
+        nextFollowUp: REFERENCE_DATE,
+      });
+    }
+
+    const chatId = `CI-MSRA-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const providerChatId = `msra_enquiries_${safeDedupeKey}`;
+    const preview = `MSRA Enquiries · ${safeResort} · ${safeVilla} · ${payload.checkIn} to ${payload.checkOut} (${payload.occupancyLabel})${
+      safeNotes ? ` · ${safeNotes}` : ''
+    }`.slice(0, 320);
+
+    memoryIntel.chats.push({
+      id: chatId,
+      accountId: 'wa-acc-werify',
+      customerId,
+      providerChatId,
+      threadTitle: `[MSRA Enquiries] ${safeContactSaveName}`,
+      maskedRef: safeMaskedPhone,
+      authorizedForIntake: true,
+      authorizedBy: payload.actor,
+      historyWindow: 'MSRA Enquiries Group (Live Intake)',
+      messageCount: 1,
+      waitingOnUs: true,
+      lastMessagePreview: preview,
+    });
+
+    const extractionId = memoryIntel.nextExtractionId++;
+    memoryIntel.extractions.push({
+      id: extractionId,
+      customerId,
+      chatId,
+      providerMessageId: safeDedupeKey,
+      resortName: safeResort,
+      resortProvenance: 'Customer-Provided',
+      checkIn: payload.checkIn.slice(0, 20),
+      checkOut: payload.checkOut.slice(0, 20),
+      guestsSummary: payload.occupancyLabel.slice(0, 80),
+      villaCategory: safeVilla,
+      mealPlan: 'Unknown',
+      transfers: 'Pending Transfer Confirmation',
+      budgetUsd: null,
+      missingFields: Array.isArray(payload.missingFields)
+        ? payload.missingFields.slice(0, 8).map(String)
+        : [],
+      confidencePct: 98,
+      sourceExcerpt: preview,
+      createdAt: new Date().toISOString(),
+    });
+
+    const approvalId = `WAD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const draftText = [
+      `Thank you for your enquiry for ${safeResort} (${safeVilla}, ${payload.checkIn} to ${payload.checkOut}, ${payload.occupancyLabel}).`,
+      `Could you share your preferred meal plan so we can confirm live villa availability and prepare a better rate offer PDF?`,
+    ].join('\n');
+
+    memoryIntel.approvals.push({
+      id: approvalId,
+      customerId,
+      chatId,
+      contactHash: safeHash,
+      maskedRef: safeMaskedPhone,
+      threadLabel: safeContactSaveName,
+      propertyName: safeResort,
+      draftText,
+      luxuryUsdTotal: null,
+      rateGateStatus: 'BLOCKED_UNVERIFIED_RATE',
+      availabilityGateStatus: 'BLOCKED_UNCONFIRMED_AVAILABILITY',
+      humanApprovedToSend: false,
+      approvedBy: null,
+      approvedAt: null,
+      deliveryStatus: 'Draft Staged',
+      rawContactPersisted: false,
+      createdAt: new Date().toISOString(),
+    });
+
+    await insertAuditEventRow({
+      actor: payload.actor,
+      domain: 'Sales',
+      action: `Ingested MSRA Enquiries Lead → ${safeContactSaveName}`,
+      detail: `Group: MSRA Enquiries · Ref ${safeMaskedPhone} (${safeHash}) · ${safeResort} (${safeVilla}, ${payload.checkIn}–${payload.checkOut}, ${payload.occupancyLabel}). human_approved_to_send=false, raw_contact_persisted=false.`,
+    });
+
+    return {
+      deduplicated: false,
+      customerId,
+      chatId,
+      extractionId,
+      approvalId,
+      contactSaveName: safeContactSaveName,
+    };
+  }
 
   const outcome = await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
@@ -1432,6 +1942,90 @@ export async function importLiveWhatsAppChatTx(payload: {
     throw new Error(
       'Security policy block: QR codes, session tokens, or auth secrets cannot be stored.'
     );
+  }
+
+  if (!isDatabaseConfigured()) {
+    const providerChatId = `waweb_${safeChatKey}`;
+    const existingChat = memoryIntel.chats.find((c) => c.providerChatId === providerChatId);
+    let outcomeMem: {
+      deduplicated: boolean;
+      chatId: string;
+      customerId: string;
+      title: string;
+    };
+    if (existingChat) {
+      existingChat.threadTitle = safeTitle;
+      existingChat.messageCount = Math.max(
+        existingChat.messageCount,
+        payload.messageCount || 1
+      );
+      existingChat.lastMessagePreview = safePreview;
+      existingChat.authorizedForIntake = true;
+      existingChat.authorizedBy = payload.actor;
+      outcomeMem = {
+        deduplicated: true,
+        chatId: existingChat.id,
+        customerId: existingChat.customerId,
+        title: safeTitle,
+      };
+    } else {
+      let cust = memoryIntel.customers.find((c) => c.contactHash === safeChatKey);
+      let customerId: string;
+      if (cust) {
+        customerId = cust.id;
+      } else {
+        customerId = `CI-CUST-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        memoryIntel.customers.push({
+          id: customerId,
+          displayLabel: safeTitle,
+          maskedWhatsapp: safeMaskedRef,
+          contactHash: safeChatKey,
+          maskedEmail: 'Unverified / Pending',
+          emailProvenance: 'Unknown',
+          country: 'Unknown',
+          countryProvenance: 'Unknown',
+          assignedAgent: 'Mohamed Asif (Sales Desk)',
+          customerStatus: payload.isGroup ? 'Group Feed' : 'New',
+          duplicateReviewFlag: false,
+          duplicateNote: null,
+          authorizedChat: true,
+          authorizedBy: payload.actor,
+          capturePaused: false,
+          preferencesNote: `Imported from Live WhatsApp Web QR Sync (${payload.isGroup ? 'Group' : 'Direct'}).`,
+          nextFollowUp: REFERENCE_DATE,
+        });
+      }
+      const chatId = `CI-WA-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      memoryIntel.chats.push({
+        id: chatId,
+        accountId: 'wa-acc-pulse-8787',
+        customerId,
+        providerChatId,
+        threadTitle: safeTitle,
+        maskedRef: safeMaskedRef,
+        authorizedForIntake: true,
+        authorizedBy: payload.actor,
+        historyWindow: 'WhatsApp Web Live Sync (Selected)',
+        messageCount: Math.max(1, payload.messageCount || 1),
+        waitingOnUs: true,
+        lastMessagePreview: safePreview,
+      });
+      outcomeMem = {
+        deduplicated: false,
+        chatId,
+        customerId,
+        title: safeTitle,
+      };
+    }
+    await insertAuditEventRow({
+      actor: payload.actor,
+      domain: 'Sales',
+      action: outcomeMem.deduplicated
+        ? `Refreshed Synced WhatsApp Chat (${safeTitle})`
+        : `Imported Live WhatsApp Chat (${safeTitle})`,
+      detail: `Ref ${safeMaskedRef} (${safeChatKey}) · raw_contact_persisted=false · human_approved_to_send=false.`,
+    });
+    return outcomeMem;
   }
 
   const outcome = await withTransientDbRetry(() =>

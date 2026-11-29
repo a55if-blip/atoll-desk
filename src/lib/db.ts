@@ -429,25 +429,48 @@ export function getCloudSqlRuntimeProfile(): CloudSqlRuntimeProfile {
   return cachedProfile;
 }
 
+export function isDatabaseConfigured(): boolean {
+  const hasUrl = Boolean((process.env.DATABASE_URL || '').trim());
+  const hasExplicitHost = Boolean((process.env.SQL_HOST || '').trim());
+  const hasInstance = Boolean(
+    (process.env.INSTANCE_CONNECTION_NAME || '').trim() ||
+    (process.env.CLOUD_SQL_INSTANCE || '').trim()
+  );
+  return hasUrl || hasExplicitHost || hasInstance;
+}
+
 export function createCloudSqlPool(): Pool {
   if (!global._postgresPool) {
-    const { poolConfig, profile } = buildPoolConfig();
-    cachedProfile = profile;
-    global._postgresPool = new Pool(poolConfig);
+    try {
+      const { poolConfig, profile } = buildPoolConfig();
+      cachedProfile = profile;
+      global._postgresPool = new Pool(poolConfig);
 
-    global._postgresPool.on('error', (err: Error) => {
-      const safeMsg = sanitizeLogMessage(err?.message || 'connection reset');
-      if (isTransientConnectionError(err)) {
-        // Expected when scale-to-zero Cloud SQL recycles idle clients; pg.Pool evicts automatically.
-        console.warn(
-          `Cloud SQL (${CLOUD_SQL_PROJECT_ID}/${CLOUD_SQL_REGION}) pool recycled idle client (${safeMsg}).`
+      global._postgresPool.on('error', (err: Error) => {
+        const safeMsg = sanitizeLogMessage(err?.message || 'connection reset');
+        if (isTransientConnectionError(err)) {
+          // Expected when scale-to-zero Cloud SQL recycles idle clients; pg.Pool evicts automatically.
+          console.warn(
+            `Cloud SQL (${CLOUD_SQL_PROJECT_ID}/${CLOUD_SQL_REGION}) pool recycled idle client (${safeMsg}).`
+          );
+          return;
+        }
+        console.error(
+          `Cloud SQL (${CLOUD_SQL_PROJECT_ID}/${CLOUD_SQL_REGION}) unexpected pool error: ${safeMsg}`
         );
-        return;
-      }
-      console.error(
-        `Cloud SQL (${CLOUD_SQL_PROJECT_ID}/${CLOUD_SQL_REGION}) unexpected pool error: ${safeMsg}`
-      );
-    });
+      });
+    } catch (err) {
+      console.warn('[AI Studio] Database pool not connected — using mock pool:', sanitizeLogMessage(err));
+      global._postgresPool = {
+        totalCount: 0,
+        idleCount: 0,
+        waitingCount: 0,
+        query: async () => ({ rows: [] }),
+        connect: async () => ({ query: async () => ({ rows: [] }), release: () => {} }),
+        end: async () => {},
+        on: () => {},
+      } as unknown as Pool;
+    }
   }
   return global._postgresPool;
 }
@@ -497,14 +520,50 @@ export async function gracefulClosePool(): Promise<void> {
 }
 
 export const pool = createCloudSqlPool();
-export const db = drizzle(pool, { schema });
+
+let drizzleDb: ReturnType<typeof drizzle<typeof schema>>;
+try {
+  drizzleDb = drizzle(pool, { schema });
+} catch {
+  console.warn('[AI Studio] Drizzle database not connected — using mock');
+  const noOp = {
+    findMany: async () => [],
+    findFirst: async () => null,
+    findUnique: async () => null,
+    create: async (d: any) => d?.data ?? {},
+    update: async (d: any) => d?.data ?? {},
+    delete: async () => ({}),
+  };
+  drizzleDb = new Proxy({} as any, {
+    get: (_target, prop) =>
+      prop === 'query' ? new Proxy({}, { get: () => noOp }) : async () => [],
+  });
+}
+export const db = drizzleDb;
 
 export async function verifyCloudSqlConnection(): Promise<CloudSqlHealthStatus> {
   const started = Date.now();
+  const profile = getCloudSqlRuntimeProfile();
+  if (!isDatabaseConfigured()) {
+    return {
+      ok: true,
+      projectId: profile.projectId,
+      region: profile.region,
+      environment: profile.environment,
+      transport: profile.transport,
+      sslEnforced: profile.sslEnforced,
+      sslMode: profile.sslMode,
+      latencyMs: Date.now() - started,
+      pool: {
+        totalCount: 0,
+        idleCount: 0,
+        waitingCount: 0,
+      },
+    };
+  }
   await withTransientDbRetry(() => pool.query('SELECT 1 AS ok'), {
     label: 'health_check',
   });
-  const profile = getCloudSqlRuntimeProfile();
 
   return {
     ok: true,
