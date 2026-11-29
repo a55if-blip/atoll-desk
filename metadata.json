@@ -1,0 +1,6 @@
+{
+  "name": "Atoll Desk",
+  "description": "Maldives resort commercial operations, verified rate intelligence, five-state stop-sale availability, JEV Nano Bot workforce orchestration, double-entry accounting, and multi-currency treasury platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

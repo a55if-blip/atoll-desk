@@ -1,0 +1,351 @@
+[
+  {
+    "name": "Ahmed Yooman",
+    "jid": "104496671780985@lid",
+    "score": 100,
+    "tier": "HOT (Intercept <15m)",
+    "waiting_on_us": true,
+    "signals": [
+      "proforma",
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa",
+      "available"
+    ],
+    "distractions": [
+      "GROUP_DECISION_DELAY",
+      "LOGISTICS_OR_POLICY_FRICTION"
+    ],
+    "osint_email_profile": "Consumer",
+    "last_preview": "[image]"
+  },
+  {
+    "name": "140407396687969",
+    "jid": "140407396687969@lid",
+    "score": 100,
+    "tier": "HOT (Intercept <15m)",
+    "waiting_on_us": true,
+    "signals": [
+      "proforma",
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "available"
+    ],
+    "distractions": [
+      "GROUP_DECISION_DELAY"
+    ],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Unfortunately, this particular offer or partnership is not currently available i"
+  },
+  {
+    "name": "Akka Althani - OOR - Oct x 4 Nights",
+    "jid": "181659970306053@lid",
+    "score": 100,
+    "tier": "HOT (Intercept <15m)",
+    "waiting_on_us": true,
+    "signals": [
+      "proforma",
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa",
+      "available"
+    ],
+    "distractions": [
+      "GROUP_DECISION_DELAY",
+      "LOGISTICS_OR_POLICY_FRICTION"
+    ],
+    "osint_email_profile": "Consumer",
+    "last_preview": "What are the dates you have available?"
+  },
+  {
+    "name": "219558728233110",
+    "jid": "219558728233110@lid",
+    "score": 100,
+    "tier": "HOT (Intercept <15m)",
+    "waiting_on_us": false,
+    "signals": [
+      "proforma",
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa",
+      "available"
+    ],
+    "distractions": [
+      "OTA_PRICE_SHOPPING",
+      "GROUP_DECISION_DELAY",
+      "LOGISTICS_OR_POLICY_FRICTION"
+    ],
+    "osint_email_profile": "Consumer",
+    "last_preview": "i totally understnd"
+  },
+  {
+    "name": "257629402226941",
+    "jid": "257629402226941@lid",
+    "score": 85,
+    "tier": "HOT (Intercept <15m)",
+    "waiting_on_us": true,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa",
+      "available"
+    ],
+    "distractions": [
+      "GROUP_DECISION_DELAY"
+    ],
+    "osint_email_profile": "Corporate (btinternet.com)",
+    "last_preview": "Ok.  Your a  \u2b50\ufe0f"
+  },
+  {
+    "name": "ASF - OOR - Suela Shtjefni 28 Dec X 6 Nights - 2A1C - BV With Pool",
+    "jid": "195240724049970@lid",
+    "score": 85,
+    "tier": "HOT (Intercept <15m)",
+    "waiting_on_us": true,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa",
+      "available"
+    ],
+    "distractions": [
+      "OTA_PRICE_SHOPPING",
+      "GROUP_DECISION_DELAY",
+      "LOGISTICS_OR_POLICY_FRICTION"
+    ],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Dear Reservations Team,\n\nI am enquiring about availability and rates for a stay "
+  },
+  {
+    "name": "ASF - VEL -  Lynda Tomlinson 21 Jan 2. Nights - Sunset Ocean Villa",
+    "jid": "63664400912474@lid",
+    "score": 75,
+    "tier": "HOT (Intercept <15m)",
+    "waiting_on_us": true,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa"
+    ],
+    "distractions": [
+      "LOGISTICS_OR_POLICY_FRICTION"
+    ],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Hi \u263a\ufe0f yes it was the sunset ocean villa. Our dates are 3 nights 11-14th Jan. Are"
+  },
+  {
+    "name": "ASF - OOR - Villanova Eva 18 Jan x 5 nights 4 adults",
+    "jid": "237331520954433@lid",
+    "score": 70,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": false,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa",
+      "available"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Corporate (villanova-ship.com)",
+    "last_preview": "I have forwarded the offer by email please have a look and share the names of ev"
+  },
+  {
+    "name": "VELI_Cindy_06-18Feb_Sunset Ocean Villa",
+    "jid": "207038948876496@lid",
+    "score": 70,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": false,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa",
+      "available"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Of course, Ms. Cindy \ud83d\ude0a Please feel free to message me here whenever you\u2019re read"
+  },
+  {
+    "name": "252750302544094",
+    "jid": "252750302544094@lid",
+    "score": 70,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": false,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa",
+      "available"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Could you kindly reconfirm your email address in order to offer by email to make"
+  },
+  {
+    "name": "ASF - OOR = Sam Smith 22nd Dec x 7 Nights - Beach Villa",
+    "jid": "152759152201789@lid",
+    "score": 60,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": false,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "may i know if it will be for Maldives"
+  },
+  {
+    "name": "ASF-OOR-Costin David 3 Janaury X 5 Nights - Beach Villa",
+    "jid": "125176922562758@lid",
+    "score": 60,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": false,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "\u043f\u043e\u0447\u0442\u0438... \u041d\u0435 \u043c\u043e\u0433\u043b\u0438 \u0431\u044b \u0432\u044b, \u043f\u043e\u0436\u0430\u043b\u0443\u0439\u0441\u0442\u0430, \u0435\u0449\u0451 \u0440\u0430\u0437 \u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044c \u0431\u044e\u0434\u0436\u0435\u0442, \u043a\u043e\u0442\u043e\u0440\u044b\u0439 \u0432\u044b \u0437\u0430\u043b\u043e"
+  },
+  {
+    "name": "175320699261022",
+    "jid": "175320699261022@lid",
+    "score": 60,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": false,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Hi Ms Candy, Could you tell me the planned budget for this trip so I can try and"
+  },
+  {
+    "name": "ASF - OOR - Michelle 15 Jan x 3 Nights - Beach Villa",
+    "jid": "22248098365589@lid",
+    "score": 60,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": false,
+    "signals": [
+      "confirm",
+      "202[67]-\\d{2}-\\d{2}",
+      "villa"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Hi Ms. Michelle, I hope you\u2019re well! \ud83d\ude0a Have you had a chance to consider the US"
+  },
+  {
+    "name": "ASF - OOR - In\u00eas de F\u00e1tima Neto Gandra 28 June x 7 Nights - 2 Adults - Beach VIlla",
+    "jid": "45990644076597@lid",
+    "score": 55,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": false,
+    "signals": [
+      "confirm",
+      "villa",
+      "available"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "please share your email address in order to forward you the offer by email to ma"
+  },
+  {
+    "name": "VELI_Melnikov Alexander Vladimirovich_01-08Dec-2026_Sunset Jacuzzi BeachVilla",
+    "jid": "127590694133965@lid",
+    "score": 50,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": true,
+    "signals": [
+      "202[67]-\\d{2}-\\d{2}",
+      "villa"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "\u0418\u043c\u0435\u044e\u0442\u0441\u044f \u043b\u0438 \u043a\u0430\u043a\u043e\u0435 \u0442\u043e \u0441\u043a\u0438\u0434\u043a\u0438?"
+  },
+  {
+    "name": "VELI_supreeth anthony_03-07May2027_Beach Villa",
+    "jid": "222986716082213@lid",
+    "score": 50,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": true,
+    "signals": [
+      "202[67]-\\d{2}-\\d{2}",
+      "villa"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Keep in mind I want all in one package including all sports and rides"
+  },
+  {
+    "name": "240376535343263",
+    "jid": "240376535343263@lid",
+    "score": 45,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": true,
+    "signals": [
+      "confirm"
+    ],
+    "distractions": [
+      "GROUP_DECISION_DELAY"
+    ],
+    "osint_email_profile": "Consumer",
+    "last_preview": "My partner had made the booking online"
+  },
+  {
+    "name": "ASF - OOR - Matteo Pichi 30th Dec x 7 nights - Beach Villa",
+    "jid": "19937456296064@lid",
+    "score": 45,
+    "tier": "WARM (Intercept 2-4h)",
+    "waiting_on_us": false,
+    "signals": [
+      "confirm",
+      "villa"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "great please allow me a moment"
+  },
+  {
+    "name": "Mohamed Asif",
+    "jid": "37830155878420@lid",
+    "score": 20,
+    "tier": "COOL (Nurture 24-48h)",
+    "waiting_on_us": true,
+    "signals": [],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Reethi-Rah-Offer.html"
+  },
+  {
+    "name": "98625468252197",
+    "jid": "98625468252197@lid",
+    "score": 20,
+    "tier": "COOL (Nurture 24-48h)",
+    "waiting_on_us": true,
+    "signals": [],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "Hello,\nPlease advice me if there has been an update on my reservation.\nThank you"
+  },
+  {
+    "name": "ASF - Zalina Zoloto - VEL - 25 Jan X 7 Nights Sunset Ocean Pool Villa",
+    "jid": "212991773540490@lid",
+    "score": 20,
+    "tier": "COOL (Nurture 24-48h)",
+    "waiting_on_us": false,
+    "signals": [
+      "villa"
+    ],
+    "distractions": [],
+    "osint_email_profile": "Consumer",
+    "last_preview": "\u0417\u0430\u043b\u0438\u043d\u0430, \u0434\u043e\u0431\u0440\u044b\u0439 \u0432\u0435\u0447\u0435\u0440!  \u041f\u043e\u043d\u0438\u043c\u0430\u044e, \u0447\u0442\u043e \u0412\u0430\u043c \u043d\u0443\u0436\u043d\u043e \u0432\u0440\u0435\u043c\u044f \u043f\u043e\u0434\u0443\u043c\u0430\u0442\u044c. \u0425\u043e\u0442\u0435\u043b\u0438 \u0431\u044b \u0412\u044b, \u0447\u0442\u043e\u0431"
+  }
+]
