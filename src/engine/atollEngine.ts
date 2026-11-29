@@ -23,10 +23,7 @@ import {
 
 export const RATE_TTL_DAYS = 14;
 export const ACTIVE_TAX_RULE_VERSION = 'MV-TAX-2025-V1';
-
-export function getTodayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+export const REFERENCE_TODAY = '2026-11-29';
 
 const SOURCE_TIER_RANK: Record<SourceTier, number> = {
   supplier_contract: 4,
@@ -62,7 +59,7 @@ export function daysBetween(isoDateA: string, isoDateB: string): number {
 export function evaluateRateTriplet(
   candidate: Omit<RateRecord, 'status' | 'blockReason'>,
   existingRates: RateRecord[],
-  asOfDate: string = getTodayIsoDate()
+  asOfDate: string = REFERENCE_TODAY
 ): {
   record: RateRecord;
   tierViolation: boolean;
@@ -220,7 +217,7 @@ export function assessOct2026GstAmendment(params: {
   supplyChannel?: SupplyChannel;
 }): { requiresAssessment: boolean; advisory: string } {
   const effectiveDate = '2026-10-01';
-  const checkIn = params.checkIn || getTodayIsoDate();
+  const checkIn = params.checkIn || REFERENCE_TODAY;
   const channel = params.supplyChannel || 'local_agency';
   const isPostEffective = checkIn >= effectiveDate;
 
@@ -282,7 +279,6 @@ export function calculateMaldivesStayQuote(params: {
   } = params;
 
   // Infants under 2 years at check-in are exempt from Green Tax and meal supplements
-  const infantsExemptCount = Math.max(0, Math.floor(Number.isFinite(infants) ? infants : 0));
   const greenTaxEligiblePax = Math.max(0, adults + children);
   const mealPax = Math.max(0, adults + children);
   const baseRoomSubtotalUsd = round2(nightlyBaseUsd * nights);
@@ -310,10 +306,7 @@ export function calculateMaldivesStayQuote(params: {
   );
   const supplierNetUsd = round2(guestTotalUsd - agencyCommissionUsd);
 
-  const gstCheck = assessOct2026GstAmendment({
-    checkIn: params.checkIn,
-    supplyChannel: params.supplyChannel,
-  });
+  void infants;
 
   return {
     baseRoomSubtotalUsd,
@@ -326,8 +319,6 @@ export function calculateMaldivesStayQuote(params: {
     agencyCommissionUsd,
     guestTotalUsd,
     taxRuleVersion: ACTIVE_TAX_RULE_VERSION,
-    infantsExemptCount,
-    gstAmendmentAdvisory: gstCheck.advisory,
   };
 }
 
@@ -519,7 +510,7 @@ export function buildReversalJournal(
 ): JournalEntry {
   return {
     id: newId,
-    date: getTodayIsoDate(),
+    date: REFERENCE_TODAY,
     reference: `REV-${original.reference}`,
     memo: `Formal reversal of ${original.id}: ${original.memo}`,
     postedBy: 'FIN-01 (General Ledger)',
@@ -627,7 +618,7 @@ export function runAutomatedAcceptanceSuite(params: {
           rateUsd: 999,
           sourceTier: 'public_bar',
           sourceUrl: 'https://public-ota.example.com',
-          collectedAt: getTodayIsoDate(),
+          collectedAt: REFERENCE_TODAY,
           taxRuleVersion: ACTIVE_TAX_RULE_VERSION,
         },
         rates

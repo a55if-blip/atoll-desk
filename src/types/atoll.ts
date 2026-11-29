@@ -111,9 +111,6 @@ export interface EnquiryRecord {
   quotedTotalUsd?: number;
   supplierCostUsd?: number;
   commissionUsd?: number;
-  quoteVersionHash?: string;
-  approvedQuoteHash?: string;
-  bookingConfirmationRef?: string;
 }
 
 export interface QuoteBreakdown {
@@ -127,8 +124,6 @@ export interface QuoteBreakdown {
   agencyCommissionUsd: number;
   guestTotalUsd: number;
   taxRuleVersion: string;
-  infantsExemptCount?: number;
-  gstAmendmentAdvisory?: string;
 }
 
 export type BotDivision =

@@ -1,5 +1,5 @@
 import { asc, desc, eq } from 'drizzle-orm';
-import { db, isDatabaseConfigured, withTransientDbRetry } from './index.ts';
+import { db, withTransientDbRetry } from './index.ts';
 import {
   auditEvents,
   bankFeedLines,
@@ -21,9 +21,7 @@ import type {
   TreasuryAccount,
 } from '../types/atoll.ts';
 
-function getTodayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+const REFERENCE_TODAY = '2026-11-29';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -33,7 +31,7 @@ function nowStamp(): string {
   const d = new Date();
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${getTodayIsoDate()} ${hh}:${mm}`;
+  return `${REFERENCE_TODAY} ${hh}:${mm}`;
 }
 
 function formatUsd(val: number): string {
@@ -400,48 +398,7 @@ const SEED_AUDIT_EVENTS: AuditEvent[] = [
 
 let seedPromise: Promise<void> | null = null;
 
-const memoryFinance = {
-  initialized: false,
-  accounts: [] as LedgerAccount[],
-  journals: [] as JournalEntry[],
-  bookingLinks: [] as BookingFinanceLink[],
-  refunds: [] as RefundCase[],
-  treasuryAccounts: [] as TreasuryAccount[],
-  bankFeed: [] as BankFeedLine[],
-  auditEvents: [] as AuditEvent[],
-};
-
-function ensureMemoryFinanceSeeded() {
-  if (memoryFinance.initialized) return;
-  memoryFinance.accounts = SEED_ACCOUNTS.map((a) => ({ ...a }));
-  memoryFinance.journals = SEED_JOURNALS.map((j) => ({
-    ...j,
-    lines: j.lines.map((l) => ({ ...l })),
-  }));
-  memoryFinance.bookingLinks = SEED_BOOKING_LINKS.map((b) => ({ ...b }));
-  memoryFinance.refunds = SEED_REFUNDS.map((r) => ({ ...r }));
-  memoryFinance.treasuryAccounts = SEED_TREASURY_ACCOUNTS.map((t) => ({ ...t }));
-  memoryFinance.bankFeed = SEED_BANK_FEED.map((bf) => ({ ...bf }));
-  memoryFinance.auditEvents = SEED_AUDIT_EVENTS.map((ev) => ({ ...ev }));
-  memoryFinance.initialized = true;
-}
-
-function nextMemId(prefix: string, items: Array<{ id?: string; bookingRef?: string }>, minNum: number, pad = 0): string {
-  let maxNum = minNum;
-  for (const item of items) {
-    const val = item.id ?? item.bookingRef ?? '';
-    const match = String(val).match(/(\d+)$/);
-    if (match) maxNum = Math.max(maxNum, parseInt(match[1], 10));
-  }
-  const numStr = pad > 0 ? String(maxNum + 1).padStart(pad, '0') : String(maxNum + 1);
-  return `${prefix}${numStr}`;
-}
-
 export async function ensureFinanceSeeded(): Promise<void> {
-  if (!isDatabaseConfigured()) {
-    ensureMemoryFinanceSeeded();
-    return;
-  }
   if (!seedPromise) {
     seedPromise = (async () => {
       const existingAccounts = await withTransientDbRetry(() =>
@@ -641,18 +598,6 @@ export async function getFinanceState(): Promise<{
 }> {
   await ensureFinanceSeeded();
 
-  if (!isDatabaseConfigured()) {
-    return {
-      accounts: [...memoryFinance.accounts].sort((a, b) => a.code.localeCompare(b.code)),
-      journals: [...memoryFinance.journals].reverse(),
-      bookingLinks: [...memoryFinance.bookingLinks].reverse(),
-      refunds: [...memoryFinance.refunds].sort((a, b) => b.id.localeCompare(a.id)),
-      treasuryAccounts: [...memoryFinance.treasuryAccounts].sort((a, b) => a.id.localeCompare(b.id)),
-      bankFeed: [...memoryFinance.bankFeed].sort((a, b) => b.id.localeCompare(a.id)),
-      auditEvents: [...memoryFinance.auditEvents],
-    };
-  }
-
   const [acctRows, jrnRows, lineRows, linkRows, refundRows, treasuryRows, feedRows, auditRows] =
     await withTransientDbRetry(() =>
       Promise.all([
@@ -782,40 +727,12 @@ export async function postJournalEntryTx(payload: {
     throw new Error(check.error || 'Unbalanced journal entry.');
   }
 
-  if (!isDatabaseConfigured()) {
-    const id = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
-    memoryFinance.journals.push({
-      id,
-      date: getTodayIsoDate(),
-      reference: payload.reference.trim().slice(0, 80),
-      memo: payload.memo.trim().slice(0, 300),
-      postedBy: 'FIN-01 (General Ledger)',
-      approvedBy: payload.approvedBy.trim().slice(0, 120),
-      isReversal: false,
-      lines: payload.lines.map((l) => ({
-        accountCode: l.accountCode,
-        description: l.description.slice(0, 240),
-        debitUsd: round2(Number(l.debitUsd || 0)),
-        creditUsd: round2(Number(l.creditUsd || 0)),
-      })),
-    });
-    memoryFinance.auditEvents.unshift({
-      id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
-      timestamp: nowStamp(),
-      actor: payload.approvedBy.trim().slice(0, 120),
-      domain: 'Accounting',
-      action: `Posted Balanced Journal ${id}`,
-      detail: `${payload.reference}: ${formatUsd(check.totalDebits)} DR / ${formatUsd(check.totalCredits)} CR.`,
-    });
-    return { journalId: id };
-  }
-
   return await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
     const id = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id,
-      entryDate: getTodayIsoDate(),
+      entryDate: REFERENCE_TODAY,
       reference: payload.reference.trim().slice(0, 80),
       memo: payload.memo.trim().slice(0, 300),
       postedBy: 'FIN-01 (General Ledger)',
@@ -856,42 +773,6 @@ export async function reverseJournalEntryTx(payload: {
 }) {
   await ensureFinanceSeeded();
 
-  if (!isDatabaseConfigured()) {
-    const target = memoryFinance.journals.find((j) => j.id === payload.entryId);
-    if (!target) throw new Error('Journal entry not found.');
-    if (target.reversedByEntryId) {
-      throw new Error(`Journal ${target.id} was already reversed by ${target.reversedByEntryId}.`);
-    }
-    const revId = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
-    memoryFinance.journals.push({
-      id: revId,
-      date: getTodayIsoDate(),
-      reference: `REV-${target.reference}`,
-      memo: `Formal reversal of ${target.id}: ${target.memo}`,
-      postedBy: 'FIN-01 (Immutable Reversal Engine)',
-      approvedBy: payload.approvedBy,
-      bookingRef: target.bookingRef,
-      isReversal: true,
-      reversesEntryId: target.id,
-      lines: target.lines.map((l) => ({
-        accountCode: l.accountCode,
-        description: `Reversal: ${l.description}`,
-        debitUsd: Number(l.creditUsd),
-        creditUsd: Number(l.debitUsd),
-      })),
-    });
-    target.reversedByEntryId = revId;
-    memoryFinance.auditEvents.unshift({
-      id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
-      timestamp: nowStamp(),
-      actor: payload.approvedBy,
-      domain: 'Accounting',
-      action: `Posted Formal Reversal ${revId} for ${target.id}`,
-      detail: 'Immutable ledger preserved; reversal entry balanced and linked.',
-    });
-    return { reversalId: revId };
-  }
-
   return await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
     const targetRows = await tx
@@ -913,7 +794,7 @@ export async function reverseJournalEntryTx(payload: {
     const revId = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id: revId,
-      entryDate: getTodayIsoDate(),
+      entryDate: REFERENCE_TODAY,
       reference: `REV-${target.reference}`,
       memo: `Formal reversal of ${target.id}: ${target.memo}`,
       postedBy: 'FIN-01 (Immutable Reversal Engine)',
@@ -968,11 +849,8 @@ export async function createBookingFinanceTx(payload: {
   defaultCommissionPct: number;
   approvedBy: string;
   userId?: number | null;
-  txOverride?: any;
 }) {
-  if (!payload.txOverride) {
-    await ensureFinanceSeeded();
-  }
+  await ensureFinanceSeeded();
 
   const lines: JournalLine[] = [
     {
@@ -998,69 +876,8 @@ export async function createBookingFinanceTx(payload: {
   const check = validateBalancedJournalLines(lines);
   if (!check.valid) throw new Error(check.error || 'Booking journal unbalanced.');
 
-  if (!isDatabaseConfigured()) {
-    const existingLink = memoryFinance.bookingLinks.find(
-      (b) => b.enquiryId === payload.enquiryId
-    );
-    if (existingLink) {
-      throw new Error(
-        `Booking finance record already exists for enquiry ${payload.enquiryId} (${existingLink.bookingRef}).`
-      );
-    }
-    const bookingRef = nextMemId('BK-2611-', memoryFinance.bookingLinks, 102);
-    const journalId = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
-    memoryFinance.bookingLinks.push({
-      bookingRef,
-      enquiryId: payload.enquiryId,
-      guestName: payload.guestName,
-      propertyId: payload.propertyId,
-      propertyName: payload.propertyName,
-      supplierName: payload.supplierName,
-      checkIn: payload.checkIn,
-      nights: payload.nights,
-      guestInvoiceUsd: round2(payload.guestInvoiceUsd),
-      guestPaidUsd: 0,
-      arStatus: 'Outstanding',
-      supplierPayableUsd: round2(payload.supplierPayableUsd),
-      supplierPaidUsd: 0,
-      apStatus: 'Scheduled',
-      commissionUsd: round2(payload.commissionUsd),
-      dueDate: payload.checkIn,
-    });
-    memoryFinance.journals.push({
-      id: journalId,
-      date: getTodayIsoDate(),
-      reference: `${bookingRef}-INV`,
-      memo: `Booking ${bookingRef} (${payload.propertyName}) — Guest AR, Resort AP & Commission`,
-      postedBy: 'FIN-02 / FIN-03',
-      approvedBy: payload.approvedBy,
-      bookingRef,
-      isReversal: false,
-      lines,
-    });
-    memoryFinance.auditEvents.unshift({
-      id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
-      timestamp: nowStamp(),
-      actor: payload.approvedBy,
-      domain: 'Accounting',
-      action: `Converted ${payload.enquiryId} to Booking ${bookingRef}`,
-      detail: `Posted balanced ${journalId}: AR ${formatUsd(payload.guestInvoiceUsd)}, AP ${formatUsd(payload.supplierPayableUsd)}, Comm ${formatUsd(payload.commissionUsd)}.`,
-    });
-    return { bookingRef, journalId };
-  }
-
-  const runInTx = async (tx: any) => {
-    const existingLink = await tx
-      .select({ bookingRef: bookingFinanceLinks.bookingRef })
-      .from(bookingFinanceLinks)
-      .where(eq(bookingFinanceLinks.enquiryId, payload.enquiryId))
-      .limit(1);
-    if (existingLink.length > 0) {
-      throw new Error(
-        `Booking finance record already exists for enquiry ${payload.enquiryId} (${existingLink[0].bookingRef}).`
-      );
-    }
-
+  return await withTransientDbRetry(() =>
+    db.transaction(async (tx) => {
     const bookingRef = await nextBookingRef(tx);
     const journalId = await nextJournalId(tx);
 
@@ -1085,7 +902,7 @@ export async function createBookingFinanceTx(payload: {
 
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: getTodayIsoDate(),
+      entryDate: REFERENCE_TODAY,
       reference: `${bookingRef}-INV`,
       memo: `Booking ${bookingRef} (${payload.propertyName}) — Guest AR, Resort AP & Commission`,
       postedBy: 'FIN-02 / FIN-03',
@@ -1109,20 +926,15 @@ export async function createBookingFinanceTx(payload: {
     await tx.insert(auditEvents).values({
       id: audId,
       eventTimestamp: nowStamp(),
-      actor: payload.approvedBy.slice(0, 120),
+      actor: 'FIN-01 / FIN-02',
       domain: 'Accounting',
       action: `Converted ${payload.enquiryId} to Booking ${bookingRef}`,
       detail: `Posted balanced ${journalId}: AR ${formatUsd(payload.guestInvoiceUsd)}, AP ${formatUsd(payload.supplierPayableUsd)}, Comm ${formatUsd(payload.commissionUsd)}.`,
     });
 
     return { bookingRef, journalId };
-  };
-
-  if (payload.txOverride) {
-    return await runInTx(payload.txOverride);
-  }
-
-  return await withTransientDbRetry(() => db.transaction(runInTx));
+  })
+  );
 }
 
 export async function recordGuestPaymentTx(payload: {
@@ -1131,52 +943,6 @@ export async function recordGuestPaymentTx(payload: {
   userId?: number | null;
 }) {
   await ensureFinanceSeeded();
-
-  if (!isDatabaseConfigured()) {
-    const link = memoryFinance.bookingLinks.find((b) => b.bookingRef === payload.bookingRef);
-    if (!link) throw new Error('Booking finance record not found.');
-    const remaining = round2(Number(link.guestInvoiceUsd) - Number(link.guestPaidUsd));
-    if (remaining <= 0) throw new Error('Guest receivable is already fully paid.');
-
-    const journalId = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
-    memoryFinance.journals.push({
-      id: journalId,
-      date: getTodayIsoDate(),
-      reference: `${payload.bookingRef}-AR-CLR`,
-      memo: `Guest payment collected for ${payload.bookingRef} (${link.guestName})`,
-      postedBy: 'FIN-05 (Payment Allocation)',
-      approvedBy: payload.approvedBy,
-      bookingRef: payload.bookingRef,
-      isReversal: false,
-      lines: [
-        {
-          accountCode: '1010',
-          description: `USD Operating Bank receipt (${payload.bookingRef})`,
-          debitUsd: remaining,
-          creditUsd: 0,
-        },
-        {
-          accountCode: '1200',
-          description: `Clear Guest AR (${link.guestName})`,
-          debitUsd: 0,
-          creditUsd: remaining,
-        },
-      ],
-    });
-    link.guestPaidUsd = Number(link.guestInvoiceUsd);
-    link.arStatus = 'Paid';
-    const bank = memoryFinance.treasuryAccounts.find((t) => t.id === 'tr-bml-usd');
-    if (bank) bank.nativeBalance = round2(Number(bank.nativeBalance) + remaining);
-    memoryFinance.auditEvents.unshift({
-      id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
-      timestamp: nowStamp(),
-      actor: payload.approvedBy,
-      domain: 'Accounting',
-      action: `Collected Guest AR for ${payload.bookingRef}`,
-      detail: `Posted ${journalId} (${formatUsd(remaining)}) into Operating Bank USD.`,
-    });
-    return { journalId, amountUsd: remaining };
-  }
 
   return await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
@@ -1193,7 +959,7 @@ export async function recordGuestPaymentTx(payload: {
     const journalId = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: getTodayIsoDate(),
+      entryDate: REFERENCE_TODAY,
       reference: `${payload.bookingRef}-AR-CLR`,
       memo: `Guest payment collected for ${payload.bookingRef} (${link.guestName})`,
       postedBy: 'FIN-05 (Payment Allocation)',
@@ -1265,52 +1031,6 @@ export async function settleSupplierPayableTx(payload: {
 }) {
   await ensureFinanceSeeded();
 
-  if (!isDatabaseConfigured()) {
-    const link = memoryFinance.bookingLinks.find((b) => b.bookingRef === payload.bookingRef);
-    if (!link) throw new Error('Booking finance record not found.');
-    const remaining = round2(Number(link.supplierPayableUsd) - Number(link.supplierPaidUsd));
-    if (remaining <= 0) throw new Error('Supplier payable is already settled.');
-
-    const journalId = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
-    memoryFinance.journals.push({
-      id: journalId,
-      date: getTodayIsoDate(),
-      reference: `${payload.bookingRef}-AP-SET`,
-      memo: `Human-approved resort settlement for ${payload.bookingRef} (${link.supplierName})`,
-      postedBy: 'FIN-03 (Accounts Payable)',
-      approvedBy: payload.approvedBy,
-      bookingRef: payload.bookingRef,
-      isReversal: false,
-      lines: [
-        {
-          accountCode: '2010',
-          description: `Settle Resort AP — ${link.supplierName}`,
-          debitUsd: remaining,
-          creditUsd: 0,
-        },
-        {
-          accountCode: '1010',
-          description: `USD Operating Bank outbound wire (${payload.bookingRef})`,
-          debitUsd: 0,
-          creditUsd: remaining,
-        },
-      ],
-    });
-    link.supplierPaidUsd = Number(link.supplierPayableUsd);
-    link.apStatus = 'Settled';
-    const bank = memoryFinance.treasuryAccounts.find((t) => t.id === 'tr-bml-usd');
-    if (bank) bank.nativeBalance = round2(Number(bank.nativeBalance) - remaining);
-    memoryFinance.auditEvents.unshift({
-      id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
-      timestamp: nowStamp(),
-      actor: payload.approvedBy,
-      domain: 'Treasury',
-      action: `Approved & Settled Resort Payable ${payload.bookingRef}`,
-      detail: `Executed authorized wire ${formatUsd(remaining)} to ${link.supplierName} (${journalId}).`,
-    });
-    return { journalId, amountUsd: remaining };
-  }
-
   return await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
     const rows = await tx
@@ -1326,7 +1046,7 @@ export async function settleSupplierPayableTx(payload: {
     const journalId = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: getTodayIsoDate(),
+      entryDate: REFERENCE_TODAY,
       reference: `${payload.bookingRef}-AP-SET`,
       memo: `Human-approved resort settlement for ${payload.bookingRef} (${link.supplierName})`,
       postedBy: 'FIN-03 (Accounts Payable)',
@@ -1397,23 +1117,6 @@ export async function approveRefundCaseTx(payload: {
 }) {
   await ensureFinanceSeeded();
 
-  if (!isDatabaseConfigured()) {
-    const rf = memoryFinance.refunds.find((r) => r.id === payload.refundId);
-    if (!rf) throw new Error('Refund case not found.');
-    rf.humanApproved = true;
-    rf.approvedBy = payload.approvedBy;
-    rf.currentStep = Math.max(7, rf.currentStep);
-    memoryFinance.auditEvents.unshift({
-      id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
-      timestamp: nowStamp(),
-      actor: payload.approvedBy,
-      domain: 'Accounting',
-      action: `Approved Refund Case ${payload.refundId}`,
-      detail: 'Step 7/10 authorized human financial sign-off recorded.',
-    });
-    return { refundId: payload.refundId };
-  }
-
   return await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
     const rows = await tx
@@ -1454,76 +1157,6 @@ export async function executeRefundCaseTx(payload: {
 }): Promise<{ ok: boolean; message: string }> {
   await ensureFinanceSeeded();
 
-  if (!isDatabaseConfigured()) {
-    const rf = memoryFinance.refunds.find((r) => r.id === payload.refundId);
-    if (!rf) return { ok: false, message: 'Refund case not found.' };
-    if (!rf.humanApproved) {
-      return {
-        ok: false,
-        message: 'Blocked: Authorized human finance approval is mandatory before refund execution.',
-      };
-    }
-    if (rf.executed) {
-      memoryFinance.auditEvents.unshift({
-        id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
-        timestamp: nowStamp(),
-        actor: 'FIN-07 / JEV-SECURITY',
-        domain: 'Accounting',
-        action: `Blocked Duplicate Refund Execution (${rf.id})`,
-        detail: `Idempotency key ${rf.idempotencyKey} already settled at ${rf.executedAt}.`,
-      });
-      return {
-        ok: false,
-        message: `Idempotency guard active: ${rf.idempotencyKey} was already executed on ${rf.executedAt}. Duplicate payout prevented.`,
-      };
-    }
-    const ts = nowStamp();
-    const journalId = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
-    const amount = round2(Number(rf.refundableAmountUsd));
-    memoryFinance.journals.push({
-      id: journalId,
-      date: getTodayIsoDate(),
-      reference: `${rf.id}-EXEC`,
-      memo: `Idempotent refund payout ${rf.id} (${rf.guestName}) via ${rf.channel}`,
-      postedBy: 'FIN-07 (Refund Assessment)',
-      approvedBy: rf.approvedBy || payload.approvedBy,
-      bookingRef: rf.bookingRef,
-      isReversal: false,
-      lines: [
-        {
-          accountCode: '2100',
-          description: `Clear Refund Liability (${rf.idempotencyKey})`,
-          debitUsd: amount,
-          creditUsd: 0,
-        },
-        {
-          accountCode: '1010',
-          description: `Refund disbursement via ${rf.channel}`,
-          debitUsd: 0,
-          creditUsd: amount,
-        },
-      ],
-    });
-    rf.executed = true;
-    rf.executedAt = ts;
-    rf.reconciled = true;
-    rf.currentStep = 10;
-    const bank = memoryFinance.treasuryAccounts.find((t) => t.id === 'tr-bml-usd');
-    if (bank) bank.nativeBalance = round2(Number(bank.nativeBalance) - amount);
-    memoryFinance.auditEvents.unshift({
-      id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
-      timestamp: ts,
-      actor: rf.approvedBy || payload.approvedBy,
-      domain: 'Treasury',
-      action: `Executed Idempotent Refund ${rf.id}`,
-      detail: `Settled ${formatUsd(amount)} under ${rf.idempotencyKey} (${journalId}).`,
-    });
-    return {
-      ok: true,
-      message: `Refund ${rf.id} executed and reconciled (${formatUsd(amount)}) under key ${rf.idempotencyKey}.`,
-    };
-  }
-
   return await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
     const rows = await tx
@@ -1562,7 +1195,7 @@ export async function executeRefundCaseTx(payload: {
 
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: getTodayIsoDate(),
+      entryDate: REFERENCE_TODAY,
       reference: `${rf.id}-EXEC`,
       memo: `Idempotent refund payout ${rf.id} (${rf.guestName}) via ${rf.channel}`,
       postedBy: 'FIN-07 (Refund Assessment)',
@@ -1639,24 +1272,6 @@ export async function reconcileBankFeedLineTx(payload: {
 }) {
   await ensureFinanceSeeded();
 
-  if (!isDatabaseConfigured()) {
-    const line = memoryFinance.bankFeed.find((bf) => bf.id === payload.feedId);
-    if (!line) throw new Error('Bank statement line not found.');
-    const jrn = memoryFinance.journals.find((j) => j.id === payload.journalId);
-    if (!jrn) throw new Error('Matched journal entry not found.');
-    line.status = 'Reconciled';
-    line.matchedJournalId = payload.journalId;
-    memoryFinance.auditEvents.unshift({
-      id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
-      timestamp: nowStamp(),
-      actor: payload.actor,
-      domain: 'Treasury',
-      action: `Reconciled Statement Line ${payload.feedId}`,
-      detail: `Matched against posted ledger journal ${payload.journalId} with $0.00 variance.`,
-    });
-    return { feedId: payload.feedId, journalId: payload.journalId };
-  }
-
   return await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
     const feedRows = await tx
@@ -1695,48 +1310,26 @@ export async function reconcileBankFeedLineTx(payload: {
   );
 }
 
-export async function insertAuditEventRow(
-  payload: {
-    actor: string;
-    domain: AuditEvent['domain'];
-    action: string;
-    detail: string;
-  },
-  txOverride?: any
-) {
-  if (!isDatabaseConfigured()) {
-    await ensureFinanceSeeded();
-    const id = nextMemId('AUD-', memoryFinance.auditEvents, 904);
-    const ts = nowStamp();
-    memoryFinance.auditEvents.unshift({
-      id,
-      timestamp: ts,
-      actor: payload.actor.slice(0, 120),
-      domain: payload.domain,
-      action: payload.action.slice(0, 180),
-      detail: payload.detail.slice(0, 500),
-    });
-    return { id, timestamp: ts };
-  }
-
-  const writeRow = async (tx: any) => {
-    const id = await nextAuditId(tx);
-    const ts = nowStamp();
-    await tx.insert(auditEvents).values({
-      id,
-      eventTimestamp: ts,
-      actor: payload.actor.slice(0, 120),
-      domain: payload.domain,
-      action: payload.action.slice(0, 180),
-      detail: payload.detail.slice(0, 500),
-    });
-    return { id, timestamp: ts };
-  };
-
-  if (txOverride) {
-    return await writeRow(txOverride);
-  }
-
+export async function insertAuditEventRow(payload: {
+  actor: string;
+  domain: AuditEvent['domain'];
+  action: string;
+  detail: string;
+}) {
   await ensureFinanceSeeded();
-  return await withTransientDbRetry(() => db.transaction(writeRow));
+  return await withTransientDbRetry(() =>
+    db.transaction(async (tx) => {
+      const id = await nextAuditId(tx);
+      const ts = nowStamp();
+      await tx.insert(auditEvents).values({
+        id,
+        eventTimestamp: ts,
+        actor: payload.actor.slice(0, 120),
+        domain: payload.domain,
+        action: payload.action.slice(0, 180),
+        detail: payload.detail.slice(0, 500),
+      });
+      return { id, timestamp: ts };
+    })
+  );
 }

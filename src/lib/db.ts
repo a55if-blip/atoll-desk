@@ -14,42 +14,18 @@ const GCP_PROJECT_PATTERN = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const GCP_REGION_PATTERN = /^[a-z]+-[a-z]+\d+$/;
 const GCP_INSTANCE_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,97}$/;
 
-function parseCloudSqlSocketTuple(): {
-  projectId?: string;
-  region?: string;
-  instance?: string;
-} {
-  const candidates = [
-    (process.env.INSTANCE_CONNECTION_NAME || '').trim(),
-    (process.env.SQL_HOST || '').trim(),
-  ];
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    const base = candidate.includes('/') ? candidate.split('/').pop() || '' : candidate;
-    const parts = base.split(':');
-    if (parts.length === 3 && GCP_PROJECT_PATTERN.test(parts[0]) && GCP_REGION_PATTERN.test(parts[1]) && GCP_INSTANCE_PATTERN.test(parts[2])) {
-      return { projectId: parts[0], region: parts[1], instance: parts[2] };
-    }
-  }
-  return {};
-}
-
-const socketTuple = parseCloudSqlSocketTuple();
-
 const rawProjectId = (process.env.CLOUD_SQL_PROJECT_ID || process.env.GCP_PROJECT_ID || '').trim();
 export const CLOUD_SQL_PROJECT_ID = GCP_PROJECT_PATTERN.test(rawProjectId)
   ? rawProjectId
-  : socketTuple.projectId || DEFAULT_PROJECT_ID;
+  : DEFAULT_PROJECT_ID;
 
 const rawRegion = (process.env.CLOUD_SQL_REGION || '').trim();
 export const CLOUD_SQL_REGION = GCP_REGION_PATTERN.test(rawRegion)
   ? rawRegion
-  : socketTuple.region || DEFAULT_REGION;
+  : DEFAULT_REGION;
 
 const rawInstance = (process.env.CLOUD_SQL_INSTANCE || '').trim();
-export const CLOUD_SQL_INSTANCE = GCP_INSTANCE_PATTERN.test(rawInstance)
-  ? rawInstance
-  : socketTuple.instance || '';
+export const CLOUD_SQL_INSTANCE = GCP_INSTANCE_PATTERN.test(rawInstance) ? rawInstance : '';
 
 export type RuntimeEnvironment = 'cloud_run' | 'production' | 'development';
 export type ConnectionTransport = 'unix_socket' | 'loopback_proxy' | 'remote_tcp';
@@ -82,11 +58,8 @@ export interface DbRetryOptions {
 
 export interface CloudSqlHealthStatus {
   ok: boolean;
-  storageBackend: 'postgresql' | 'in_memory';
-  persistenceRequired: boolean;
   projectId: string;
   region: string;
-  instanceName: string;
   environment: RuntimeEnvironment;
   transport: ConnectionTransport;
   sslEnforced: boolean;
@@ -456,69 +429,25 @@ export function getCloudSqlRuntimeProfile(): CloudSqlRuntimeProfile {
   return cachedProfile;
 }
 
-export function isPersistenceRequired(): boolean {
-  if (process.env.ALLOW_IN_MEMORY_FALLBACK === 'true') {
-    return false;
-  }
-  return (
-    process.env.REQUIRE_POSTGRES === 'true' ||
-    process.env.NODE_ENV === 'production' ||
-    Boolean(process.env.K_SERVICE)
-  );
-}
-
-export function isDatabaseConfigured(): boolean {
-  const hasUrl = Boolean((process.env.DATABASE_URL || '').trim());
-  const hasExplicitHost = Boolean((process.env.SQL_HOST || '').trim());
-  const hasInstance = Boolean(
-    (process.env.INSTANCE_CONNECTION_NAME || '').trim() ||
-    (process.env.CLOUD_SQL_INSTANCE || '').trim()
-  );
-  return hasUrl || hasExplicitHost || hasInstance;
-}
-
 export function createCloudSqlPool(): Pool {
   if (!global._postgresPool) {
-    if (isPersistenceRequired() && !isDatabaseConfigured()) {
-      throw new Error(
-        'PostgreSQL persistence is required in production mode, but Cloud SQL connection settings are missing.'
-      );
-    }
-    try {
-      const { poolConfig, profile } = buildPoolConfig();
-      cachedProfile = profile;
-      global._postgresPool = new Pool(poolConfig);
+    const { poolConfig, profile } = buildPoolConfig();
+    cachedProfile = profile;
+    global._postgresPool = new Pool(poolConfig);
 
-      global._postgresPool.on('error', (err: Error) => {
-        const safeMsg = sanitizeLogMessage(err?.message || 'connection reset');
-        if (isTransientConnectionError(err)) {
-          // Expected when scale-to-zero Cloud SQL recycles idle clients; pg.Pool evicts automatically.
-          console.warn(
-            `Cloud SQL (${CLOUD_SQL_PROJECT_ID}/${CLOUD_SQL_REGION}) pool recycled idle client (${safeMsg}).`
-          );
-          return;
-        }
-        console.error(
-          `Cloud SQL (${CLOUD_SQL_PROJECT_ID}/${CLOUD_SQL_REGION}) unexpected pool error: ${safeMsg}`
+    global._postgresPool.on('error', (err: Error) => {
+      const safeMsg = sanitizeLogMessage(err?.message || 'connection reset');
+      if (isTransientConnectionError(err)) {
+        // Expected when scale-to-zero Cloud SQL recycles idle clients; pg.Pool evicts automatically.
+        console.warn(
+          `Cloud SQL (${CLOUD_SQL_PROJECT_ID}/${CLOUD_SQL_REGION}) pool recycled idle client (${safeMsg}).`
         );
-      });
-    } catch (err) {
-      if (isPersistenceRequired()) {
-        throw new Error(
-          `Failed to initialize required Cloud SQL pool: ${sanitizeLogMessage(err)}`
-        );
+        return;
       }
-      console.warn('[AI Studio] Database pool not connected — using dev in-memory fallback:', sanitizeLogMessage(err));
-      global._postgresPool = {
-        totalCount: 0,
-        idleCount: 0,
-        waitingCount: 0,
-        query: async () => ({ rows: [] }),
-        connect: async () => ({ query: async () => ({ rows: [] }), release: () => {} }),
-        end: async () => {},
-        on: () => {},
-      } as unknown as Pool;
-    }
+      console.error(
+        `Cloud SQL (${CLOUD_SQL_PROJECT_ID}/${CLOUD_SQL_REGION}) unexpected pool error: ${safeMsg}`
+      );
+    });
   }
   return global._postgresPool;
 }
@@ -568,67 +497,19 @@ export async function gracefulClosePool(): Promise<void> {
 }
 
 export const pool = createCloudSqlPool();
-
-let drizzleDb: ReturnType<typeof drizzle<typeof schema>>;
-try {
-  drizzleDb = drizzle(pool, { schema });
-} catch {
-  console.warn('[AI Studio] Drizzle database not connected — using mock');
-  const noOp = {
-    findMany: async () => [],
-    findFirst: async () => null,
-    findUnique: async () => null,
-    create: async (d: any) => d?.data ?? {},
-    update: async (d: any) => d?.data ?? {},
-    delete: async () => ({}),
-  };
-  drizzleDb = new Proxy({} as any, {
-    get: (_target, prop) =>
-      prop === 'query' ? new Proxy({}, { get: () => noOp }) : async () => [],
-  });
-}
-export const db = drizzleDb;
+export const db = drizzle(pool, { schema });
 
 export async function verifyCloudSqlConnection(): Promise<CloudSqlHealthStatus> {
   const started = Date.now();
-  const profile = getCloudSqlRuntimeProfile();
-  const persistenceRequired = isPersistenceRequired();
-  if (!isDatabaseConfigured()) {
-    if (persistenceRequired) {
-      throw new Error(
-        'PostgreSQL persistence is required, but database configuration is absent.'
-      );
-    }
-    return {
-      ok: true,
-      storageBackend: 'in_memory',
-      persistenceRequired,
-      projectId: profile.projectId,
-      region: profile.region,
-      instanceName: profile.instanceName,
-      environment: profile.environment,
-      transport: profile.transport,
-      sslEnforced: profile.sslEnforced,
-      sslMode: profile.sslMode,
-      latencyMs: Date.now() - started,
-      pool: {
-        totalCount: 0,
-        idleCount: 0,
-        waitingCount: 0,
-      },
-    };
-  }
   await withTransientDbRetry(() => pool.query('SELECT 1 AS ok'), {
     label: 'health_check',
   });
+  const profile = getCloudSqlRuntimeProfile();
 
   return {
     ok: true,
-    storageBackend: 'postgresql',
-    persistenceRequired,
     projectId: profile.projectId,
     region: profile.region,
-    instanceName: profile.instanceName,
     environment: profile.environment,
     transport: profile.transport,
     sslEnforced: profile.sslEnforced,

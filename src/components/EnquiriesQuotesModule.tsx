@@ -20,12 +20,9 @@ import {
 } from '../types/atoll';
 import {
   COUNTRY_SEND_WINDOWS,
-  RATE_TTL_DAYS,
   calculateMaldivesStayQuote,
-  daysBetween,
   evaluateAvailabilityWindow,
   formatUsd,
-  getTodayIsoDate,
   scoreWhatsAppLead,
 } from '../engine/atollEngine';
 
@@ -37,10 +34,10 @@ interface EnquiriesQuotesModuleProps {
   interceptedLeads: InterceptedLead[];
   preselectedPropertyId: string | null;
   onClearPreselectedProperty: () => void;
-  onCreateEnquiry: (enquiry: Omit<EnquiryRecord, 'id' | 'receivedAt'>) => Promise<boolean> | void;
+  onCreateEnquiry: (enquiry: Omit<EnquiryRecord, 'id' | 'receivedAt'>) => void;
   onVerifyContact: (enquiryId: string) => void;
   onApproveQuotation: (enquiryId: string) => void;
-  onConvertToBooking: (enquiryId: string, bookingConfirmationRef: string) => void;
+  onConvertToBooking: (enquiryId: string) => void;
   onPromoteInterceptedLead: (lead: InterceptedLead) => void;
   onAddScoredLead: (lead: InterceptedLead) => void;
 }
@@ -63,8 +60,6 @@ export function EnquiriesQuotesModule({
   const [subTab, setSubTab] = useState<'interception' | 'pipeline'>('interception');
   const [channelFilter, setChannelFilter] = useState<'all' | 'Email' | 'WhatsApp'>('all');
   const [showNewForm, setShowNewForm] = useState(false);
-  const [confirmingEnquiryId, setConfirmingEnquiryId] = useState<string | null>(null);
-  const [confirmationRefInput, setConfirmationRefInput] = useState('');
 
   // MSRA Lead Interception Filters & Live Scorer
   const [tierFilter, setTierFilter] = useState<'all' | 'HOT' | 'WARM' | 'COOL'>('all');
@@ -141,14 +136,11 @@ export function EnquiriesQuotesModule({
   const evaluateEnquiryReadiness = (enq: EnquiryRecord) => {
     const prop = properties.find((p) => p.id === enq.propertyId);
     const room = prop?.rooms.find((r) => r.id === enq.roomCategoryId);
-    const today = getTodayIsoDate();
     const verifiedRate = rates.find(
       (r) =>
         r.propertyId === enq.propertyId &&
         r.roomCategoryId === enq.roomCategoryId &&
-        r.status === 'VERIFIED' &&
-        r.rateUsd !== null &&
-        daysBetween(r.collectedAt, today) <= RATE_TTL_DAYS
+        r.status === 'VERIFIED'
     );
     const availCheck = evaluateAvailabilityWindow(
       availability,
@@ -161,7 +153,7 @@ export function EnquiriesQuotesModule({
     const blocks: string[] = [];
     if (!enq.contactVerified) blocks.push('Guest contact not independently verified');
     if (!verifiedRate || !verifiedRate.rateUsd)
-      blocks.push('BLOCKED_UNVERIFIED_RATE (missing or >14d stale tariff)');
+      blocks.push('BLOCKED_UNVERIFIED_RATE (missing/stale tariff)');
     if (!availCheck.quoteAllowed) blocks.push(availCheck.reason);
 
     const breakdown =
@@ -177,26 +169,12 @@ export function EnquiriesQuotesModule({
           })
         : null;
 
-    const workflowStage =
-      enq.quoteStatus === 'Booked'
-        ? 'CONFIRMED'
-        : enq.humanApprovedToSend && enq.quoteStatus === 'Approved Ready'
-        ? 'APPROVED'
-        : !enq.contactVerified
-        ? 'NEW'
-        : !verifiedRate || !verifiedRate.rateUsd
-        ? 'RATE_PENDING'
-        : !availCheck.quoteAllowed
-        ? 'AVAILABILITY_PENDING'
-        : 'QUOTE_DRAFT';
-
     return {
       readyForApproval: blocks.length === 0,
       blocks,
       availCheck,
       verifiedRate,
       breakdown,
-      workflowStage,
     };
   };
 
@@ -206,7 +184,7 @@ export function EnquiriesQuotesModule({
     if (p && p.rooms[0]) setRoomId(p.rooms[0].id);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!guestName.trim() || !guestEmail.trim()) return;
 
@@ -216,14 +194,8 @@ export function EnquiriesQuotesModule({
 
     const prop = properties.find((p) => p.id === propId) || properties[0];
     const room = prop.rooms.find((r) => r.id === roomId) || prop.rooms[0];
-    const today = getTodayIsoDate();
     const verifiedRate = rates.find(
-      (r) =>
-        r.propertyId === propId &&
-        r.roomCategoryId === roomId &&
-        r.status === 'VERIFIED' &&
-        r.rateUsd !== null &&
-        daysBetween(r.collectedAt, today) <= RATE_TTL_DAYS
+      (r) => r.propertyId === propId && r.roomCategoryId === roomId && r.status === 'VERIFIED'
     );
     const avail = evaluateAvailabilityWindow(availability, propId, roomId, checkIn, nights);
 
@@ -242,7 +214,7 @@ export function EnquiriesQuotesModule({
 
     const isBlocked = !verifiedRate || !avail.quoteAllowed;
 
-    const ok = await onCreateEnquiry({
+    onCreateEnquiry({
       channel,
       guestName: guestName.trim(),
       guestEmail: guestEmail.trim(),
@@ -260,7 +232,7 @@ export function EnquiriesQuotesModule({
       quoteStatus: isBlocked ? 'Blocked' : 'Draft',
       humanApprovedToSend: false,
       blockReason: !verifiedRate
-        ? 'BLOCKED_UNVERIFIED_RATE: No fresh (<=14d) verified rate triplet for selected villa.'
+        ? 'BLOCKED_UNVERIFIED_RATE: No fresh verified rate triplet for selected villa.'
         : !avail.quoteAllowed
         ? avail.reason
         : undefined,
@@ -269,12 +241,10 @@ export function EnquiriesQuotesModule({
       commissionUsd: breakdown?.agencyCommissionUsd,
     });
 
-    if (ok !== false) {
-      setGuestName('');
-      setGuestEmail('');
-      setGuestPhone('');
-      setShowNewForm(false);
-    }
+    setGuestName('');
+    setGuestEmail('');
+    setGuestPhone('');
+    setShowNewForm(false);
   };
 
   const handleSaveScoredLead = () => {
@@ -970,13 +940,8 @@ export function EnquiriesQuotesModule({
                                 : 'text-amber-700'
                             }`}
                           >
-                            {enq.quoteStatus} · <span className="font-mono">{check.workflowStage}</span>
+                            {enq.quoteStatus}
                           </p>
-                          {enq.quoteVersionHash && (
-                            <p className="text-[10px] font-mono text-slate-400">
-                              v:{enq.quoteVersionHash}
-                            </p>
-                          )}
                         </td>
 
                         <td className="py-4 px-5 text-right align-top whitespace-nowrap">
@@ -1006,66 +971,20 @@ export function EnquiriesQuotesModule({
                               )}
 
                             {enq.humanApprovedToSend && enq.quoteStatus === 'Approved Ready' && (
-                              confirmingEnquiryId === enq.id ? (
-                                <div className="flex flex-col items-end gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
-                                  <input
-                                    type="text"
-                                    value={confirmationRefInput}
-                                    onChange={(e) => setConfirmationRefInput(e.target.value)}
-                                    placeholder="Supplier Conf Ref (e.g. CONF-8841)"
-                                    className="w-52 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs text-slate-900"
-                                  />
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setConfirmingEnquiryId(null);
-                                        setConfirmationRefInput('');
-                                      }}
-                                      className="px-2.5 py-1 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                                    >
-                                      Cancel
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={confirmationRefInput.trim().length < 4}
-                                      onClick={() => {
-                                        onConvertToBooking(enq.id, confirmationRefInput.trim());
-                                        setConfirmingEnquiryId(null);
-                                        setConfirmationRefInput('');
-                                      }}
-                                      className="px-2.5 py-1 rounded bg-emerald-800 text-white text-[11px] font-medium hover:bg-emerald-700 disabled:opacity-50"
-                                    >
-                                      Post AR/AP
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setConfirmingEnquiryId(enq.id);
-                                    setConfirmationRefInput(`CONF-${enq.id}`);
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-800 text-white text-xs font-medium hover:bg-emerald-700"
-                                >
-                                  <Briefcase className="w-3.5 h-3.5" />
-                                  <span>Confirm Booking & Post AR/AP</span>
-                                </button>
-                              )
+                              <button
+                                type="button"
+                                onClick={() => onConvertToBooking(enq.id)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-800 text-white text-xs font-medium hover:bg-emerald-700"
+                              >
+                                <Briefcase className="w-3.5 h-3.5" />
+                                <span>Confirm Booking & Post AR/AP</span>
+                              </button>
                             )}
 
                             {enq.quoteStatus === 'Booked' && (
-                              <div className="text-right space-y-0.5">
-                                <span className="block text-xs text-slate-500">
-                                  Approved by {enq.approvedBy}
-                                </span>
-                                {enq.bookingConfirmationRef && (
-                                  <span className="block text-[11px] font-mono text-emerald-700">
-                                    Ref: {enq.bookingConfirmationRef}
-                                  </span>
-                                )}
-                              </div>
+                              <span className="text-xs text-slate-500">
+                                Approved by {enq.approvedBy}
+                              </span>
                             )}
                           </div>
                         </td>

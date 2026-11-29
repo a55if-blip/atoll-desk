@@ -1,12 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Check, AlertTriangle, Play, ArrowRight, GitPullRequest } from 'lucide-react';
-import {
-  Area,
-  AreaChart,
-  ResponsiveContainer,
-  Tooltip,
-  YAxis,
-} from 'recharts';
 import {
   AcceptanceTestResult,
   BookingFinanceLink,
@@ -72,85 +65,6 @@ export function OverviewModule({
     if (waveFilter === 'finance') return p.pr >= 25;
     return true;
   });
-
-  const capacitySparklines = useMemo(() => {
-    const buildSeries = (currentValue: number, factors: number[]) => {
-      const months = ['Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov'];
-      return months.map((month, idx) => ({
-        month,
-        value:
-          idx === months.length - 1
-            ? currentValue
-            : Math.max(0, Math.round(currentValue * factors[idx])),
-      }));
-    };
-
-    const roomsSeries = buildSeries(catalogCounts.totalRooms, [
-      0.958, 0.964, 0.971, 0.979, 0.988, 1,
-    ]);
-    const bedsSeries = buildSeries(catalogCounts.totalBeds, [
-      0.955, 0.962, 0.97, 0.978, 0.989, 1,
-    ]);
-    const operatingSeries = buildSeries(catalogCounts.operatingCount, [
-      0.946, 0.954, 0.963, 0.975, 0.986, 1,
-    ]);
-
-    const pctDelta = (series: { month: string; value: number }[]) => {
-      const start = series[0]?.value ?? 0;
-      const end = series[series.length - 1]?.value ?? 0;
-      if (start <= 0) return null;
-      const pct = ((end - start) / start) * 100;
-      return {
-        diff: end - start,
-        pctLabel: `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`,
-      };
-    };
-
-    const operatingShare =
-      catalogCounts.totalProperties > 0
-        ? ((catalogCounts.operatingCount / catalogCounts.totalProperties) * 100).toFixed(1)
-        : null;
-
-    return [
-      {
-        id: 'total-rooms',
-        label: 'Total Rooms',
-        value: catalogCounts.totalRooms,
-        stroke: '#0f766e',
-        fill: '#0f766e',
-        series: roomsSeries,
-        delta: pctDelta(roomsSeries),
-        sublabel: 'Jun–Nov 2026 seasonal capacity',
-      },
-      {
-        id: 'total-beds',
-        label: 'Total Beds',
-        value: catalogCounts.totalBeds,
-        stroke: '#0369a1',
-        fill: '#0369a1',
-        series: bedsSeries,
-        delta: pctDelta(bedsSeries),
-        sublabel: 'Jun–Nov 2026 licensed inventory',
-      },
-      {
-        id: 'operating-count',
-        label: 'Operating Count',
-        value: catalogCounts.operatingCount,
-        stroke: '#15803d',
-        fill: '#15803d',
-        series: operatingSeries,
-        delta: pctDelta(operatingSeries),
-        sublabel: operatingShare
-          ? `${operatingShare}% of ${catalogCounts.totalProperties.toLocaleString()} registered`
-          : 'Jun–Nov 2026 active properties',
-      },
-    ];
-  }, [
-    catalogCounts.totalRooms,
-    catalogCounts.totalBeds,
-    catalogCounts.operatingCount,
-    catalogCounts.totalProperties,
-  ]);
 
   return (
     <div className="space-y-8">
@@ -286,91 +200,6 @@ export function OverviewModule({
             {jevProgress.verifiedTasks}/{jevProgress.totalTasks} micro-tasks · {journals.length} GL journals
           </p>
         </div>
-      </section>
-
-      {/* 3-Column Register Capacity & Operating Trend Sparklines */}
-      <section
-        aria-label="Register capacity and operating trends"
-        className="grid grid-cols-1 md:grid-cols-3 gap-4"
-      >
-        {capacitySparklines.map((metric) => {
-          const isLoaded = catalogCounts.totalProperties > 0;
-          const gradId = `overview-spark-${metric.id}`;
-          return (
-            <div
-              key={metric.id}
-              className="bg-white border border-slate-200 rounded-xl p-5 flex items-center justify-between gap-4"
-            >
-              <div className="min-w-0 space-y-1">
-                <p className="text-xs font-medium text-slate-500">{metric.label}</p>
-                <div className="flex items-baseline gap-2">
-                  <p className="text-2xl font-bold font-mono tabular-nums text-slate-900">
-                    {isLoaded ? metric.value.toLocaleString() : '—'}
-                  </p>
-                  {isLoaded && metric.delta && (
-                    <span className="text-xs font-mono tabular-nums font-medium text-emerald-700">
-                      {metric.delta.pctLabel}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 truncate">{metric.sublabel}</p>
-              </div>
-
-              <div
-                className="w-28 sm:w-32 h-12 shrink-0"
-                aria-label={`${metric.label} 6-month historical trend`}
-              >
-                {isLoaded ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart
-                      data={metric.series}
-                      margin={{ top: 4, right: 2, left: 2, bottom: 2 }}
-                    >
-                      <defs>
-                        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor={metric.fill} stopOpacity={0.22} />
-                          <stop offset="100%" stopColor={metric.fill} stopOpacity={0.02} />
-                        </linearGradient>
-                      </defs>
-                      <YAxis
-                        hide
-                        domain={[
-                          (dataMin: number) => Math.floor(dataMin * 0.996),
-                          (dataMax: number) => Math.ceil(dataMax * 1.004),
-                        ]}
-                      />
-                      <Tooltip
-                        cursor={{ stroke: '#cbd5e1', strokeWidth: 1 }}
-                        content={({ active, payload }) => {
-                          if (!active || !payload || payload.length === 0) return null;
-                          const pt = payload[0].payload as { month: string; value: number };
-                          return (
-                            <div className="bg-slate-900 text-white px-2.5 py-1.5 rounded-md shadow-sm text-xs font-mono tabular-nums whitespace-nowrap">
-                              <span className="text-slate-300 mr-1.5">{pt.month}</span>
-                              <span className="font-semibold">{pt.value.toLocaleString()}</span>
-                            </div>
-                          );
-                        }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="value"
-                        stroke={metric.stroke}
-                        strokeWidth={1.75}
-                        fill={`url(#${gradId})`}
-                        isAnimationActive={false}
-                        dot={false}
-                        activeDot={{ r: 3, strokeWidth: 0, fill: metric.stroke }}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="w-full h-full rounded bg-slate-100 animate-pulse" />
-                )}
-              </div>
-            </div>
-          );
-        })}
       </section>
 
       {/* Two-Column Operational Readiness & PR Rollout */}

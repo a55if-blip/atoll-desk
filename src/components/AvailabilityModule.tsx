@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ShieldAlert, CheckCircle2, Ban, Clock, HelpCircle } from 'lucide-react';
 import { AvailabilityRecord, AvailabilityState, Property } from '../types/atoll';
 import { AVAILABILITY_DATES } from '../data/seedData';
-import { getTodayIsoDate } from '../engine/atollEngine';
+import { REFERENCE_TODAY } from '../engine/atollEngine';
 
 interface AvailabilityModuleProps {
   properties: Property[];
@@ -80,7 +80,7 @@ export function AvailabilityModule({
       ...selectedCell,
       state: editState,
       source: editSource.trim() || 'Authorized Supplier Bulletin',
-      verifiedAt: editState === 'Unknown' ? 'Unverified' : getTodayIsoDate(),
+      verifiedAt: editState === 'Unknown' ? 'Unverified' : REFERENCE_TODAY,
       restrictionNote: editNote.trim() || undefined,
       minStayNights:
         editState === 'Restricted' && editMinStay

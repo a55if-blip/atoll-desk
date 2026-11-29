@@ -7,8 +7,6 @@ export {
   db,
   getCloudSqlRuntimeProfile,
   gracefulClosePool,
-  isDatabaseConfigured,
-  isPersistenceRequired,
   isTransientConnectionError,
   pool,
   queryWithRetry,

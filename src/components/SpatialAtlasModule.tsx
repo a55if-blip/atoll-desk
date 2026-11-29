@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import { CatalogProperty, GroundingSource, Property } from '../types/atoll';
 import { MaldivesVilla3D } from './MaldivesVilla3D';
-import { useAuth } from '../context/AuthContext';
 
 const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 const MALDIVES_CENTER = { lat: 3.2028, lng: 73.2207 };
@@ -246,7 +245,6 @@ export function SpatialAtlasModule({
   initialSearchQuery,
   onClearInitialSearch,
 }: SpatialAtlasModuleProps) {
-  const { getIdToken } = useAuth();
   const [activeTab, setActiveTab] = useState<'map' | 'villa3d'>('map');
   const [searchInput, setSearchInput] = useState(
     initialSearchQuery || properties[0]?.name || 'One&Only Reethi Rah Maldives'
@@ -310,16 +308,9 @@ export function SpatialAtlasModule({
     setGroundLoading(true);
     setGroundError(null);
     try {
-      const token = await getIdToken();
-      if (!token) {
-        throw new Error('Authentication required. Please sign in with Google to run grounded lookups.');
-      }
       const res = await fetch('/api/intel/ground', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           query: groundPrompt.trim(),
           mode: groundMode,

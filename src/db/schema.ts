@@ -2,13 +2,11 @@ import { relations } from 'drizzle-orm';
 import {
   boolean,
   doublePrecision,
-  index,
   integer,
   pgTable,
   serial,
   text,
   timestamp,
-  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
@@ -394,173 +392,6 @@ export const ciApprovalRecordsRelations = relations(ciApprovalRecords, ({ one })
   chat: one(ciWhatsappChats, {
     fields: [ciApprovalRecords.chatId],
     references: [ciWhatsappChats.id],
-  }),
-}));
-
-// Commercial Operations Tables: Properties, Verified Rate Triplets, 5-State Availability & Enquiries
-export const commercialProperties = pgTable('commercial_properties', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  atoll: text('atoll').notNull(),
-  kind: text('kind').notNull(), // resort | hotel | guesthouse
-  starRating: doublePrecision('star_rating').notNull(),
-  transferType: text('transfer_type').notNull(),
-  transferReturnAdultUsd: doublePrecision('transfer_return_adult_usd').notNull(),
-  transferReturnChildUsd: doublePrecision('transfer_return_child_usd').notNull(),
-  greenTaxPerPaxNightUsd: doublePrecision('green_tax_per_pax_night_usd').notNull(),
-  defaultCommissionPct: doublePrecision('default_commission_pct').notNull(),
-  imageUrl: text('image_url').notNull(),
-  imageAlt: text('image_alt').notNull(),
-  supplierName: text('supplier_name').notNull(),
-  roomsJson: text('rooms_json').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
-
-export const rateRecords = pgTable(
-  'rate_records',
-  {
-    id: text('id').primaryKey(),
-    propertyId: text('property_id')
-      .references(() => commercialProperties.id, { onDelete: 'cascade' })
-      .notNull(),
-    roomCategoryId: text('room_category_id').notNull(),
-    seasonLabel: text('season_label').notNull(),
-    validFrom: text('valid_from').notNull(),
-    validTo: text('valid_to').notNull(),
-    rateUsd: doublePrecision('rate_usd'),
-    sourceTier: text('source_tier').notNull(), // supplier_contract | authorized_partner | public_bar | ota_scrape
-    sourceUrl: text('source_url').notNull(),
-    collectedAt: text('collected_at').notNull(),
-    taxRuleVersion: text('tax_rule_version').notNull(),
-    offerNote: text('offer_note'),
-    status: text('status').notNull(), // VERIFIED | BLOCKED_UNVERIFIED_RATE
-    blockReason: text('block_reason'),
-    createdByUserId: integer('created_by_user_id').references(() => users.id, {
-      onDelete: 'set null',
-    }),
-    createdAt: timestamp('created_at').defaultNow().notNull(),
-    updatedAt: timestamp('updated_at').defaultNow().notNull(),
-  },
-  (table) => [
-    index('rate_records_prop_room_status_idx').on(
-      table.propertyId,
-      table.roomCategoryId,
-      table.status
-    ),
-  ]
-);
-
-export const availabilityRecords = pgTable(
-  'availability_records',
-  {
-    id: text('id').primaryKey(),
-    propertyId: text('property_id')
-      .references(() => commercialProperties.id, { onDelete: 'cascade' })
-      .notNull(),
-    roomCategoryId: text('room_category_id').notNull(),
-    date: text('date').notNull(),
-    state: text('state').notNull(), // Available | Restricted | Stop Sale | Unknown | Expired
-    source: text('source').notNull(),
-    verifiedAt: text('verified_at').notNull(),
-    restrictionNote: text('restriction_note'),
-    minStayNights: integer('min_stay_nights'),
-    updatedByUserId: integer('updated_by_user_id').references(() => users.id, {
-      onDelete: 'set null',
-    }),
-    createdAt: timestamp('created_at').defaultNow().notNull(),
-    updatedAt: timestamp('updated_at').defaultNow().notNull(),
-  },
-  (table) => [
-    uniqueIndex('availability_prop_room_date_uniq').on(
-      table.propertyId,
-      table.roomCategoryId,
-      table.date
-    ),
-  ]
-);
-
-export const commercialEnquiries = pgTable(
-  'commercial_enquiries',
-  {
-    id: text('id').primaryKey(),
-    channel: text('channel').notNull(), // Email | WhatsApp
-    receivedAt: text('received_at').notNull(),
-    guestName: text('guest_name').notNull(),
-    guestEmail: text('guest_email').notNull(),
-    guestPhone: text('guest_phone').notNull(),
-    contactHash: text('contact_hash').notNull(),
-    contactVerified: boolean('contact_verified').default(false).notNull(),
-    propertyId: text('property_id')
-      .references(() => commercialProperties.id, { onDelete: 'cascade' })
-      .notNull(),
-    roomCategoryId: text('room_category_id').notNull(),
-    checkIn: text('check_in').notNull(),
-    nights: integer('nights').notNull(),
-    adults: integer('adults').notNull(),
-    children: integer('children').notNull(),
-    mealPlan: text('meal_plan').notNull(), // BB | HB | FB | AI
-    assignedTo: text('assigned_to').notNull(),
-    duplicateFlag: boolean('duplicate_flag').default(false).notNull(),
-    quoteStatus: text('quote_status').notNull(), // Draft | Blocked | Awaiting Human Approval | Approved Ready | Booked
-    humanApprovedToSend: boolean('human_approved_to_send').default(false).notNull(),
-    approvedBy: text('approved_by'),
-    approvedAt: text('approved_at'),
-    blockReason: text('block_reason'),
-    quotedTotalUsd: doublePrecision('quoted_total_usd'),
-    supplierCostUsd: doublePrecision('supplier_cost_usd'),
-    commissionUsd: doublePrecision('commission_usd'),
-    quoteVersionHash: text('quote_version_hash'),
-    approvedQuoteHash: text('approved_quote_hash'),
-    bookingConfirmationRef: text('booking_confirmation_ref'),
-    createdByUserId: integer('created_by_user_id').references(() => users.id, {
-      onDelete: 'set null',
-    }),
-    createdAt: timestamp('created_at').defaultNow().notNull(),
-    updatedAt: timestamp('updated_at').defaultNow().notNull(),
-  },
-  (table) => [
-    index('commercial_enquiries_contact_hash_idx').on(table.contactHash),
-    index('commercial_enquiries_prop_room_idx').on(table.propertyId, table.roomCategoryId),
-  ]
-);
-
-export const commercialPropertiesRelations = relations(commercialProperties, ({ many }) => ({
-  rates: many(rateRecords),
-  availability: many(availabilityRecords),
-  enquiries: many(commercialEnquiries),
-}));
-
-export const rateRecordsRelations = relations(rateRecords, ({ one }) => ({
-  property: one(commercialProperties, {
-    fields: [rateRecords.propertyId],
-    references: [commercialProperties.id],
-  }),
-  creator: one(users, {
-    fields: [rateRecords.createdByUserId],
-    references: [users.id],
-  }),
-}));
-
-export const availabilityRecordsRelations = relations(availabilityRecords, ({ one }) => ({
-  property: one(commercialProperties, {
-    fields: [availabilityRecords.propertyId],
-    references: [commercialProperties.id],
-  }),
-  updater: one(users, {
-    fields: [availabilityRecords.updatedByUserId],
-    references: [users.id],
-  }),
-}));
-
-export const commercialEnquiriesRelations = relations(commercialEnquiries, ({ one }) => ({
-  property: one(commercialProperties, {
-    fields: [commercialEnquiries.propertyId],
-    references: [commercialProperties.id],
-  }),
-  creator: one(users, {
-    fields: [commercialEnquiries.createdByUserId],
-    references: [users.id],
   }),
 }));
 

@@ -49,13 +49,12 @@ import {
 } from './data/seedData';
 import { INITIAL_JEV_MICRO_TASKS } from './data/jevMicroTasks';
 import {
-  RATE_TTL_DAYS,
+  REFERENCE_TODAY,
   calculateMaldivesStayQuote,
-  daysBetween,
   evaluateAvailabilityWindow,
+  evaluateRateTriplet,
   formatUsd,
   generateResortKeywordGroups,
-  getTodayIsoDate,
   runAutomatedAcceptanceSuite,
   slugifyResortSubdomain,
   validateJournalLines,
@@ -100,7 +99,7 @@ function nowStamp(): string {
   const d = new Date();
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${getTodayIsoDate()} ${hh}:${mm}`;
+  return `${REFERENCE_TODAY} ${hh}:${mm}`;
 }
 
 type FinanceErrorCode =
@@ -126,36 +125,34 @@ class FinanceApiError extends Error {
 }
 
 const FINANCE_API_PREFIX = '/api/finance/';
-const COMMERCIAL_API_PREFIX = '/api/commercial/';
 const FINANCE_REQUEST_TIMEOUT_MS = 18_000;
 const FINANCE_COLD_START_STATUSES = new Set([408, 429, 502, 503, 504]);
 
-function normalizeApiEndpoint(endpoint: string, allowedPrefix: string): string {
+function normalizeFinanceEndpoint(endpoint: string): string {
   const trimmed = endpoint.trim();
   if (!trimmed) {
-    throw new FinanceApiError('API endpoint path is required.', 400, 'INVALID_ENDPOINT');
+    throw new FinanceApiError('Finance endpoint path is required.', 400, 'INVALID_ENDPOINT');
   }
   if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed) || trimmed.startsWith('//') || trimmed.includes('\\')) {
     throw new FinanceApiError(
-      'External or protocol-relative URLs are blocked.',
+      'External or protocol-relative URLs are blocked in financeFetch.',
       400,
       'INVALID_ENDPOINT'
     );
   }
   if (trimmed.split(/[/?#]/).some((segment) => segment === '..')) {
     throw new FinanceApiError(
-      'Path traversal segments are blocked.',
+      'Path traversal segments are blocked in financeFetch.',
       400,
       'INVALID_ENDPOINT'
     );
   }
 
-  const baseTrimmed = allowedPrefix.replace(/\/$/, '');
-  const candidate = trimmed.startsWith(allowedPrefix)
+  const candidate = trimmed.startsWith(FINANCE_API_PREFIX)
     ? trimmed
     : trimmed.startsWith('/')
-    ? `${baseTrimmed}${trimmed}`
-    : `${allowedPrefix}${trimmed}`;
+    ? `/api/finance${trimmed}`
+    : `${FINANCE_API_PREFIX}${trimmed}`;
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
   const resolved = new URL(candidate, origin);
@@ -163,16 +160,16 @@ function normalizeApiEndpoint(endpoint: string, allowedPrefix: string): string {
   try {
     decodedPathname = decodeURIComponent(resolved.pathname);
   } catch {
-    throw new FinanceApiError('Malformed API endpoint path.', 400, 'INVALID_ENDPOINT');
+    throw new FinanceApiError('Malformed finance endpoint path.', 400, 'INVALID_ENDPOINT');
   }
   if (
     resolved.origin !== origin ||
-    !resolved.pathname.startsWith(allowedPrefix) ||
-    resolved.pathname === allowedPrefix ||
+    !resolved.pathname.startsWith(FINANCE_API_PREFIX) ||
+    resolved.pathname === FINANCE_API_PREFIX ||
     decodedPathname.split('/').some((segment) => segment === '..')
   ) {
     throw new FinanceApiError(
-      `Blocked disallowed endpoint outside ${allowedPrefix}.`,
+      'Blocked non-finance endpoint in financeFetch.',
       400,
       'INVALID_ENDPOINT'
     );
@@ -317,31 +314,13 @@ export default function App() {
     []
   );
 
-  const applyCommercialState = useCallback(
-    (data: {
-      properties?: Property[];
-      rates?: RateRecord[];
-      availability?: AvailabilityRecord[];
-      enquiries?: EnquiryRecord[];
-    }) => {
-      if (Array.isArray(data.properties) && data.properties.length > 0) {
-        setProperties(data.properties);
-      }
-      if (Array.isArray(data.rates)) setRates(data.rates);
-      if (Array.isArray(data.availability)) setAvailability(data.availability);
-      if (Array.isArray(data.enquiries)) setEnquiries(data.enquiries);
-    },
-    []
-  );
-
-  const authorizedApiFetch = useCallback(
+  const financeFetch = useCallback(
     async (
-      allowedPrefix: string,
       endpoint: string,
       init?: RequestInit,
       options?: { timeoutMs?: number; maxRetries?: number }
     ): Promise<Response> => {
-      const normalized = normalizeApiEndpoint(endpoint, allowedPrefix);
+      const normalized = normalizeFinanceEndpoint(endpoint);
       const method = (init?.method || 'GET').toUpperCase();
       const timeoutMs = Math.max(options?.timeoutMs ?? FINANCE_REQUEST_TIMEOUT_MS, 3000);
       const defaultMaxAttempts = method === 'GET' || method === 'HEAD' ? 3 : 2;
@@ -512,24 +491,6 @@ export default function App() {
     [getIdToken]
   );
 
-  const financeFetch = useCallback(
-    (
-      endpoint: string,
-      init?: RequestInit,
-      options?: { timeoutMs?: number; maxRetries?: number }
-    ) => authorizedApiFetch(FINANCE_API_PREFIX, endpoint, init, options),
-    [authorizedApiFetch]
-  );
-
-  const commercialFetch = useCallback(
-    (
-      endpoint: string,
-      init?: RequestInit,
-      options?: { timeoutMs?: number; maxRetries?: number }
-    ) => authorizedApiFetch(COMMERCIAL_API_PREFIX, endpoint, init, options),
-    [authorizedApiFetch]
-  );
-
   const refreshFinanceState = useCallback(async () => {
     if (!user) return;
     try {
@@ -543,19 +504,6 @@ export default function App() {
     }
   }, [applyFinanceState, financeFetch, user]);
 
-  const refreshCommercialState = useCallback(async () => {
-    if (!user) return;
-    try {
-      const res = await commercialFetch('/api/commercial/state');
-      const data = await res.json();
-      applyCommercialState(data);
-    } catch (err) {
-      if (err instanceof FinanceApiError && err.code !== 'AUTH_REQUIRED') {
-        setBannerNotice(err.message);
-      }
-    }
-  }, [applyCommercialState, commercialFetch, user]);
-
   useEffect(() => {
     refreshPropertyMedia();
     refreshPropertyVideos();
@@ -564,9 +512,8 @@ export default function App() {
   useEffect(() => {
     if (user) {
       refreshFinanceState();
-      refreshCommercialState();
     }
-  }, [user, refreshFinanceState, refreshCommercialState]);
+  }, [user, refreshFinanceState]);
 
   useEffect(() => {
     let active = true;
@@ -672,8 +619,6 @@ export default function App() {
     );
   };
 
-  const operatorLabel = user?.displayName || user?.email || 'Operator';
-
   const handleAdvancePr = (prNumber: number) => {
     setPrs((prev) =>
       prev.map((p) => {
@@ -685,7 +630,7 @@ export default function App() {
             ? 'Open'
             : 'Merged';
         pushAudit(
-          operatorLabel,
+          'Hussain M. (Engineering Lead)',
           'Governance',
           `Updated PR #${p.pr} to ${nextStatus}`,
           `${p.deliverable} (${p.branch})`
@@ -695,182 +640,143 @@ export default function App() {
     );
   };
 
-  const handleIngestRate = async (
+  const handleIngestRate = (
     candidate: Omit<RateRecord, 'id' | 'status' | 'blockReason'>
-  ): Promise<{ status: RateRecord['status']; message: string }> => {
-    if (!user) {
-      const msg = 'Sign in with Google to ingest and persist verified rate triplets.';
-      setBannerNotice(msg);
-      return { status: 'BLOCKED_UNVERIFIED_RATE', message: msg };
-    }
-    try {
-      const res = await commercialFetch('/api/commercial/rates', {
-        method: 'POST',
-        body: JSON.stringify(candidate),
-      });
-      const data = await res.json();
-      if (data.state) applyCommercialState(data.state);
-      if (Array.isArray(data.auditEvents)) {
-        applyFinanceState({ auditEvents: data.auditEvents });
-      }
-      const record: RateRecord | undefined = data.record;
-      if (data.tierViolation && record) {
-        const incidentId = `INC-2611-${String(incidents.length + 1).padStart(2, '0')}`;
-        setIncidents((prev) => [
-          {
-            id: incidentId,
-            timestamp: nowStamp(),
-            title: `Blocked lower-tier rate overwrite (${record.id})`,
-            botCode: 'RATE-02',
-            severity: 'Security Boundary',
-            boundaryBlocked: true,
-            diagnosis:
-              data.tierViolationMessage || 'Lower-tier source attempted contract overwrite.',
-            actionTaken: 'Supplier contract preserved untouched; incoming row quarantined.',
-            phaseReached: 'Audit',
-            resolved: true,
-            requiresHuman: true,
-          },
-          ...prev,
-        ]);
-        return {
-          status: 'BLOCKED_UNVERIFIED_RATE',
-          message: record.blockReason || 'Blocked by source-tier isolation.',
-        };
-      }
-      return {
-        status: record?.status ?? 'BLOCKED_UNVERIFIED_RATE',
-        message:
-          record?.status === 'VERIFIED'
-            ? `Rate ${record.id} verified and saved for quotation engine.`
-            : record?.blockReason || 'Rate flagged as BLOCKED_UNVERIFIED_RATE.',
-      };
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to persist rate triplet.';
-      setBannerNotice(message);
-      return { status: 'BLOCKED_UNVERIFIED_RATE', message };
-    }
-  };
+  ): { status: RateRecord['status']; message: string } => {
+    const newId = `RT-2026-${String(rates.length + 1).padStart(3, '0')}`;
+    const evaluated = evaluateRateTriplet({ ...candidate, id: newId }, rates);
+    setRates((prev) => [evaluated.record, ...prev]);
 
-  const handleUpdateAvailability = async (updated: AvailabilityRecord) => {
-    if (!user) {
-      setBannerNotice('Sign in with Google to update and persist availability state.');
-      return;
-    }
-    try {
-      const res = await commercialFetch(
-        `/api/commercial/availability/${encodeURIComponent(updated.id)}`,
+    if (evaluated.tierViolation) {
+      const incidentId = `INC-2611-${String(incidents.length + 1).padStart(2, '0')}`;
+      setIncidents((prev) => [
         {
-          method: 'PUT',
-          body: JSON.stringify(updated),
-        }
+          id: incidentId,
+          timestamp: nowStamp(),
+          title: `Blocked lower-tier rate overwrite (${newId})`,
+          botCode: 'RATE-02',
+          severity: 'Security Boundary',
+          boundaryBlocked: true,
+          diagnosis: evaluated.tierViolationMessage || 'Lower-tier source attempted contract overwrite.',
+          actionTaken: 'Supplier contract preserved untouched; incoming row quarantined.',
+          phaseReached: 'Audit',
+          resolved: true,
+          requiresHuman: true,
+        },
+        ...prev,
+      ]);
+      pushAudit(
+        'JEV-SECURITY',
+        'Rates',
+        `Blocked Source-Tier Violation (${newId})`,
+        evaluated.record.blockReason || 'Source-tier isolation enforced.'
       );
-      const data = await res.json();
-      if (data.state) applyCommercialState(data.state);
-      if (Array.isArray(data.auditEvents)) {
-        applyFinanceState({ auditEvents: data.auditEvents });
-      }
-    } catch (err) {
-      setBannerNotice(
-        err instanceof Error ? err.message : 'Unable to update availability record.'
-      );
+      return {
+        status: 'BLOCKED_UNVERIFIED_RATE',
+        message: evaluated.record.blockReason || 'Blocked by source-tier isolation.',
+      };
     }
+
+    pushAudit(
+      'RATE-03',
+      'Rates',
+      `Ingested Rate ${newId} (${evaluated.record.status})`,
+      evaluated.record.status === 'VERIFIED'
+        ? `Verified fresh triplet $${evaluated.record.rateUsd} (${evaluated.record.taxRuleVersion}).`
+        : evaluated.record.blockReason || 'Blocked unverified rate.'
+    );
+
+    return {
+      status: evaluated.record.status,
+      message:
+        evaluated.record.status === 'VERIFIED'
+          ? `Rate ${newId} verified and active for quotation engine.`
+          : evaluated.record.blockReason || 'Rate flagged as BLOCKED_UNVERIFIED_RATE.',
+    };
   };
 
-  const handleCreateEnquiry = async (
+  const handleUpdateAvailability = (updated: AvailabilityRecord) => {
+    setAvailability((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    pushAudit(
+      'RATE-07 / RATE-08',
+      'Availability',
+      `Updated ${updated.date} to ${updated.state}`,
+      `${updated.propertyId} · ${updated.roomCategoryId} via ${updated.source}`
+    );
+  };
+
+  const handleCreateEnquiry = (
     payload: Omit<EnquiryRecord, 'id' | 'receivedAt'>
-  ): Promise<boolean> => {
-    if (!user) {
-      setBannerNotice('Sign in with Google to create and persist guest enquiries.');
-      return false;
-    }
-    try {
-      const res = await commercialFetch('/api/commercial/enquiries', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (data.state) applyCommercialState(data.state);
-      if (Array.isArray(data.auditEvents)) {
-        applyFinanceState({ auditEvents: data.auditEvents });
-      }
-      return true;
-    } catch (err) {
-      setBannerNotice(
-        err instanceof Error ? err.message : 'Unable to create enquiry.'
-      );
-      return false;
-    }
-  };
-
-  const handleVerifyContact = async (enquiryId: string) => {
-    if (!user) {
-      setBannerNotice('Sign in with Google to verify guest contact details.');
-      return;
-    }
-    try {
-      const res = await commercialFetch(
-        `/api/commercial/enquiries/${encodeURIComponent(enquiryId)}/verify-contact`,
-        { method: 'PATCH' }
-      );
-      const data = await res.json();
-      if (data.state) applyCommercialState(data.state);
-      if (Array.isArray(data.auditEvents)) {
-        applyFinanceState({ auditEvents: data.auditEvents });
-      }
-    } catch (err) {
-      setBannerNotice(
-        err instanceof Error ? err.message : 'Unable to verify enquiry contact.'
-      );
-    }
-  };
-
-  const handleApproveQuotation = async (enquiryId: string) => {
-    if (!user) {
-      setBannerNotice('Sign in with Google to approve draft quotations.');
-      return;
-    }
-    try {
-      const res = await commercialFetch(
-        `/api/commercial/enquiries/${encodeURIComponent(enquiryId)}/approve`,
-        { method: 'PATCH' }
-      );
-      const data = await res.json();
-      if (data.state) applyCommercialState(data.state);
-      if (Array.isArray(data.auditEvents)) {
-        applyFinanceState({ auditEvents: data.auditEvents });
-      }
-    } catch (err) {
-      setBannerNotice(
-        err instanceof Error ? err.message : 'Unable to approve quotation.'
-      );
-    }
-  };
-
-  const handleConvertToBooking = async (
-    enquiryId: string,
-    bookingConfirmationRef: string
   ) => {
+    const id = `ENQ-2611-${String(88 + enquiries.length).padStart(3, '0')}`;
+    const newRecord: EnquiryRecord = {
+      ...payload,
+      id,
+      receivedAt: nowStamp(),
+    };
+    setEnquiries((prev) => [newRecord, ...prev]);
+    pushAudit(
+      payload.channel === 'Email' ? 'SALES-01' : 'SALES-02',
+      'Sales',
+      `Ingested ${payload.channel} Enquiry ${id}`,
+      `${payload.guestName} · ${payload.nights} nights from ${payload.checkIn} (human_approved_to_send = false).`
+    );
+  };
+
+  const handleVerifyContact = (enquiryId: string) => {
+    setEnquiries((prev) =>
+      prev.map((e) =>
+        e.id === enquiryId
+          ? {
+              ...e,
+              contactVerified: true,
+              quoteStatus: e.quoteStatus === 'Draft' ? 'Awaiting Human Approval' : e.quoteStatus,
+            }
+          : e
+      )
+    );
+    pushAudit(
+      'SALES-03',
+      'Sales',
+      `Verified Guest Contact (${enquiryId})`,
+      'Independent email and telephone reachability verified.'
+    );
+  };
+
+  const handleApproveQuotation = (enquiryId: string) => {
+    setEnquiries((prev) =>
+      prev.map((e) =>
+        e.id === enquiryId
+          ? {
+              ...e,
+              humanApprovedToSend: true,
+              approvedBy: 'Hussain M. (Commercial Lead)',
+              approvedAt: nowStamp(),
+              quoteStatus: 'Approved Ready',
+            }
+          : e
+      )
+    );
+    pushAudit(
+      'Hussain M. (Commercial Lead)',
+      'Sales',
+      `Human Approved Quotation ${enquiryId}`,
+      'Set human_approved_to_send = true after verifying rate freshness, availability, and contact.'
+    );
+  };
+
+  const handleConvertToBooking = async (enquiryId: string) => {
     const enq = enquiries.find((e) => e.id === enquiryId);
     if (!enq) return;
     const prop = properties.find((p) => p.id === enq.propertyId);
     const room = prop?.rooms.find((r) => r.id === enq.roomCategoryId);
-    const today = getTodayIsoDate();
     const verifiedRate = rates.find(
       (r) =>
         r.propertyId === enq.propertyId &&
         r.roomCategoryId === enq.roomCategoryId &&
-        r.status === 'VERIFIED' &&
-        r.rateUsd !== null &&
-        daysBetween(r.collectedAt, today) <= RATE_TTL_DAYS
+        r.status === 'VERIFIED'
     );
-    if (!prop || !room || !verifiedRate || !verifiedRate.rateUsd) {
-      setBannerNotice(
-        'Cannot confirm booking: a fresh (<=14d) verified rate triplet and property category are required.'
-      );
-      return;
-    }
+    if (!prop || !room || !verifiedRate || !verifiedRate.rateUsd) return;
 
     const breakdown = calculateMaldivesStayQuote({
       property: prop,
@@ -897,7 +803,7 @@ export default function App() {
           supplierPayableUsd: breakdown.supplierNetUsd,
           commissionUsd: breakdown.agencyCommissionUsd,
           defaultCommissionPct: prop.defaultCommissionPct,
-          bookingConfirmationRef,
+          approvedBy: 'Hussain M. (Commercial Lead)',
         }),
       });
       const data = await res.json();
@@ -906,7 +812,9 @@ export default function App() {
         return;
       }
       if (data.state) applyFinanceState(data.state);
-      if (data.commercialState) applyCommercialState(data.commercialState);
+      setEnquiries((prev) =>
+        prev.map((e) => (e.id === enquiryId ? { ...e, quoteStatus: 'Booked' } : e))
+      );
       setBannerNotice(
         `Booking ${data.bookingRef} confirmed. Balanced double-entry journal ${data.journalId} posted to Accounting & AR/AP.`
       );
@@ -1021,7 +929,7 @@ export default function App() {
         `/api/finance/journals/${encodeURIComponent(entryId)}/reverse`,
         {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify({ approvedBy: 'Mariyam Z. (Finance Controller)' }),
         }
       );
       const data = await res.json();
@@ -1046,7 +954,7 @@ export default function App() {
         `/api/finance/bookings/${encodeURIComponent(bookingRef)}/guest-payment`,
         {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify({ approvedBy: 'Mariyam Z. (Finance Controller)' }),
         }
       );
       const data = await res.json();
@@ -1071,7 +979,7 @@ export default function App() {
         `/api/finance/bookings/${encodeURIComponent(bookingRef)}/supplier-settlement`,
         {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify({ approvedBy: 'Mariyam Z. (Finance Controller)' }),
         }
       );
       const data = await res.json();
@@ -1096,7 +1004,7 @@ export default function App() {
         `/api/finance/refunds/${encodeURIComponent(refundId)}/approve`,
         {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify({ approvedBy: 'Mariyam Z. (Finance Controller)' }),
         }
       );
       const data = await res.json();
@@ -1120,7 +1028,7 @@ export default function App() {
         `/api/finance/refunds/${encodeURIComponent(refundId)}/execute`,
         {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify({ approvedBy: 'Mariyam Z. (Finance Controller)' }),
         }
       );
       const data = await res.json();
@@ -1144,7 +1052,10 @@ export default function App() {
         `/api/finance/bank-feed/${encodeURIComponent(feedId)}/reconcile`,
         {
           method: 'POST',
-          body: JSON.stringify({ journalId }),
+          body: JSON.stringify({
+            journalId,
+            actor: 'FIN-08 / Mariyam Z.',
+          }),
         }
       );
       const data = await res.json();
@@ -1173,42 +1084,14 @@ export default function App() {
         p.name.trim().toLowerCase() === cp.name.trim().toLowerCase()
     );
     const commercial = existing || catalogPropertyToCommercialProperty(cp);
-    let persistencePending = false;
     if (!existing) {
-      if (user) {
-        persistencePending = true;
-        setProperties((prev) => [commercial, ...prev]);
-        void commercialFetch('/api/commercial/properties', {
-          method: 'POST',
-          body: JSON.stringify({ property: commercial }),
-        })
-          .then((res) => res.json())
-          .then((data) => {
-            if (data?.state) applyCommercialState(data.state);
-            void refreshFinanceState();
-            if (action === 'rates') {
-              setBannerNotice(
-                `${commercial.name} saved to Cloud SQL and active in the Commercial Rate Engine.`
-              );
-            }
-          })
-          .catch((err) => {
-            setProperties((prev) => prev.filter((p) => p.id !== commercial.id));
-            setBannerNotice(
-              err instanceof Error
-                ? `Failed to save ${commercial.name} to Cloud SQL: ${err.message}`
-                : `Failed to save ${commercial.name} to Cloud SQL.`
-            );
-          });
-      } else {
-        setProperties((prev) => [commercial, ...prev]);
-        pushAudit(
-          'RESORT-01 / RESORT-02',
-          'Rates',
-          `Interfaced Official Property: ${cp.name}`,
-          `Promoted ${cp.kind} (${cp.atoll} Atoll, ${cp.rooms} rooms, $${commercial.greenTaxPerPaxNightUsd} Green Tax) into Atoll Desk.`
-        );
-      }
+      setProperties((prev) => [commercial, ...prev]);
+      pushAudit(
+        'RESORT-01 / RESORT-02',
+        'Rates',
+        `Interfaced Official Property: ${cp.name}`,
+        `Promoted ${cp.kind} (${cp.atoll} Atoll, ${cp.rooms} rooms, $${commercial.greenTaxPerPaxNightUsd} Green Tax) into Atoll Desk.`
+      );
     }
 
     if (action === 'ads') {
@@ -1246,22 +1129,18 @@ export default function App() {
       setPreselectedEnquiryPropId(commercial.id);
       setActiveModule('enquiries');
       setBannerNotice(
-        `${commercial.name} queued in the Enquiry Pipeline. Complete guest details to generate a draft quote.`
+        `${commercial.name} interfaced into the Enquiry Pipeline. Complete guest details to generate a draft quote.`
       );
-    } else if (!persistencePending) {
+    } else {
       setBannerNotice(
-        `${commercial.name} is active in the Commercial Rate Engine & MV-TAX-2025-V1 Calculator.`
+        `${commercial.name} is now active in the Commercial Rate Engine & MV-TAX-2025-V1 Calculator.`
       );
     }
 
     return commercial;
   };
 
-  const handlePromoteInterceptedLead = async (lead: InterceptedLead) => {
-    if (!user) {
-      setBannerNotice('Sign in with Google to promote MSRA leads into the persistent Enquiry Pipeline.');
-      return;
-    }
+  const handlePromoteInterceptedLead = (lead: InterceptedLead) => {
     const upper = `${lead.name} ${lead.last_preview}`.toUpperCase();
     let targetProp = properties[0];
     if (upper.includes('OOR') || upper.includes('REETHI RAH')) {
@@ -1310,7 +1189,7 @@ export default function App() {
       ? `reservations@${corpMatch[1]}`
       : `${slugGuest || 'whatsapp.guest'}@whatsapp-lead.mv`;
 
-    const created = await handleCreateEnquiry({
+    handleCreateEnquiry({
       channel: 'WhatsApp',
       guestName: lead.name,
       guestEmail,
@@ -1337,11 +1216,9 @@ export default function App() {
       commissionUsd: breakdown?.agencyCommissionUsd,
     });
 
-    if (created) {
-      setBannerNotice(
-        `Promoted MSRA lead "${lead.name}" (Score ${lead.score}) into Enquiry Pipeline targeting ${targetProp.name}.`
-      );
-    }
+    setBannerNotice(
+      `Promoted MSRA lead "${lead.name}" (Score ${lead.score}) into Enquiry Pipeline targeting ${targetProp.name}.`
+    );
   };
 
   const handleAddScoredLead = (lead: InterceptedLead) => {
@@ -1409,7 +1286,7 @@ export default function App() {
     );
 
     pushAudit(
-      humanApproved ? `${operatorLabel} + ${target.botCode}` : target.botCode,
+      humanApproved ? `Hussain M. + ${target.botCode}` : target.botCode,
       'Governance',
       `Executed Micro-Task ${target.id} (${canVerify ? 'Verified' : 'Human Gate'})`,
       `${target.title} · ${target.miniSteps.length} atomic mini-steps checked.`
@@ -1769,7 +1646,7 @@ export default function App() {
               onCreateCampaign={(camp) => {
                 setAdCampaigns((prev) => [camp, ...prev]);
                 pushAudit(
-                  operatorLabel,
+                  'Hussain M. (Commercial Lead)',
                   'Sales',
                   `Created Resort-Name Campaign ${camp.id}`,
                   `${camp.resortName} (${camp.subdomainUrl}) with 5 exact/phrase keyword groups and generic exclusions.`
