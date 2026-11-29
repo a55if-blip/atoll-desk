@@ -20,9 +20,12 @@ import {
 } from '../types/atoll';
 import {
   COUNTRY_SEND_WINDOWS,
+  RATE_TTL_DAYS,
   calculateMaldivesStayQuote,
+  daysBetween,
   evaluateAvailabilityWindow,
   formatUsd,
+  getTodayIsoDate,
   scoreWhatsAppLead,
 } from '../engine/atollEngine';
 
@@ -34,7 +37,7 @@ interface EnquiriesQuotesModuleProps {
   interceptedLeads: InterceptedLead[];
   preselectedPropertyId: string | null;
   onClearPreselectedProperty: () => void;
-  onCreateEnquiry: (enquiry: Omit<EnquiryRecord, 'id' | 'receivedAt'>) => void;
+  onCreateEnquiry: (enquiry: Omit<EnquiryRecord, 'id' | 'receivedAt'>) => Promise<boolean> | void;
   onVerifyContact: (enquiryId: string) => void;
   onApproveQuotation: (enquiryId: string) => void;
   onConvertToBooking: (enquiryId: string, bookingConfirmationRef: string) => void;
@@ -138,11 +141,14 @@ export function EnquiriesQuotesModule({
   const evaluateEnquiryReadiness = (enq: EnquiryRecord) => {
     const prop = properties.find((p) => p.id === enq.propertyId);
     const room = prop?.rooms.find((r) => r.id === enq.roomCategoryId);
+    const today = getTodayIsoDate();
     const verifiedRate = rates.find(
       (r) =>
         r.propertyId === enq.propertyId &&
         r.roomCategoryId === enq.roomCategoryId &&
-        r.status === 'VERIFIED'
+        r.status === 'VERIFIED' &&
+        r.rateUsd !== null &&
+        daysBetween(r.collectedAt, today) <= RATE_TTL_DAYS
     );
     const availCheck = evaluateAvailabilityWindow(
       availability,
@@ -155,7 +161,7 @@ export function EnquiriesQuotesModule({
     const blocks: string[] = [];
     if (!enq.contactVerified) blocks.push('Guest contact not independently verified');
     if (!verifiedRate || !verifiedRate.rateUsd)
-      blocks.push('BLOCKED_UNVERIFIED_RATE (missing/stale tariff)');
+      blocks.push('BLOCKED_UNVERIFIED_RATE (missing or >14d stale tariff)');
     if (!availCheck.quoteAllowed) blocks.push(availCheck.reason);
 
     const breakdown =
@@ -171,12 +177,26 @@ export function EnquiriesQuotesModule({
           })
         : null;
 
+    const workflowStage =
+      enq.quoteStatus === 'Booked'
+        ? 'CONFIRMED'
+        : enq.humanApprovedToSend && enq.quoteStatus === 'Approved Ready'
+        ? 'APPROVED'
+        : !enq.contactVerified
+        ? 'NEW'
+        : !verifiedRate || !verifiedRate.rateUsd
+        ? 'RATE_PENDING'
+        : !availCheck.quoteAllowed
+        ? 'AVAILABILITY_PENDING'
+        : 'QUOTE_DRAFT';
+
     return {
       readyForApproval: blocks.length === 0,
       blocks,
       availCheck,
       verifiedRate,
       breakdown,
+      workflowStage,
     };
   };
 
@@ -186,7 +206,7 @@ export function EnquiriesQuotesModule({
     if (p && p.rooms[0]) setRoomId(p.rooms[0].id);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!guestName.trim() || !guestEmail.trim()) return;
 
@@ -196,8 +216,14 @@ export function EnquiriesQuotesModule({
 
     const prop = properties.find((p) => p.id === propId) || properties[0];
     const room = prop.rooms.find((r) => r.id === roomId) || prop.rooms[0];
+    const today = getTodayIsoDate();
     const verifiedRate = rates.find(
-      (r) => r.propertyId === propId && r.roomCategoryId === roomId && r.status === 'VERIFIED'
+      (r) =>
+        r.propertyId === propId &&
+        r.roomCategoryId === roomId &&
+        r.status === 'VERIFIED' &&
+        r.rateUsd !== null &&
+        daysBetween(r.collectedAt, today) <= RATE_TTL_DAYS
     );
     const avail = evaluateAvailabilityWindow(availability, propId, roomId, checkIn, nights);
 
@@ -216,7 +242,7 @@ export function EnquiriesQuotesModule({
 
     const isBlocked = !verifiedRate || !avail.quoteAllowed;
 
-    onCreateEnquiry({
+    const ok = await onCreateEnquiry({
       channel,
       guestName: guestName.trim(),
       guestEmail: guestEmail.trim(),
@@ -234,7 +260,7 @@ export function EnquiriesQuotesModule({
       quoteStatus: isBlocked ? 'Blocked' : 'Draft',
       humanApprovedToSend: false,
       blockReason: !verifiedRate
-        ? 'BLOCKED_UNVERIFIED_RATE: No fresh verified rate triplet for selected villa.'
+        ? 'BLOCKED_UNVERIFIED_RATE: No fresh (<=14d) verified rate triplet for selected villa.'
         : !avail.quoteAllowed
         ? avail.reason
         : undefined,
@@ -243,10 +269,12 @@ export function EnquiriesQuotesModule({
       commissionUsd: breakdown?.agencyCommissionUsd,
     });
 
-    setGuestName('');
-    setGuestEmail('');
-    setGuestPhone('');
-    setShowNewForm(false);
+    if (ok !== false) {
+      setGuestName('');
+      setGuestEmail('');
+      setGuestPhone('');
+      setShowNewForm(false);
+    }
   };
 
   const handleSaveScoredLead = () => {
@@ -942,8 +970,13 @@ export function EnquiriesQuotesModule({
                                 : 'text-amber-700'
                             }`}
                           >
-                            {enq.quoteStatus}
+                            {enq.quoteStatus} · <span className="font-mono">{check.workflowStage}</span>
                           </p>
+                          {enq.quoteVersionHash && (
+                            <p className="text-[10px] font-mono text-slate-400">
+                              v:{enq.quoteVersionHash}
+                            </p>
+                          )}
                         </td>
 
                         <td className="py-4 px-5 text-right align-top whitespace-nowrap">

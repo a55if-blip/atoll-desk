@@ -49,7 +49,9 @@ import {
 } from './data/seedData';
 import { INITIAL_JEV_MICRO_TASKS } from './data/jevMicroTasks';
 import {
+  RATE_TTL_DAYS,
   calculateMaldivesStayQuote,
+  daysBetween,
   evaluateAvailabilityWindow,
   formatUsd,
   generateResortKeywordGroups,
@@ -854,13 +856,21 @@ export default function App() {
     if (!enq) return;
     const prop = properties.find((p) => p.id === enq.propertyId);
     const room = prop?.rooms.find((r) => r.id === enq.roomCategoryId);
+    const today = getTodayIsoDate();
     const verifiedRate = rates.find(
       (r) =>
         r.propertyId === enq.propertyId &&
         r.roomCategoryId === enq.roomCategoryId &&
-        r.status === 'VERIFIED'
+        r.status === 'VERIFIED' &&
+        r.rateUsd !== null &&
+        daysBetween(r.collectedAt, today) <= RATE_TTL_DAYS
     );
-    if (!prop || !room || !verifiedRate || !verifiedRate.rateUsd) return;
+    if (!prop || !room || !verifiedRate || !verifiedRate.rateUsd) {
+      setBannerNotice(
+        'Cannot confirm booking: a fresh (<=14d) verified rate triplet and property category are required.'
+      );
+      return;
+    }
 
     const breakdown = calculateMaldivesStayQuote({
       property: prop,
@@ -1163,9 +1173,11 @@ export default function App() {
         p.name.trim().toLowerCase() === cp.name.trim().toLowerCase()
     );
     const commercial = existing || catalogPropertyToCommercialProperty(cp);
+    let persistencePending = false;
     if (!existing) {
-      setProperties((prev) => [commercial, ...prev]);
       if (user) {
+        persistencePending = true;
+        setProperties((prev) => [commercial, ...prev]);
         void commercialFetch('/api/commercial/properties', {
           method: 'POST',
           body: JSON.stringify({ property: commercial }),
@@ -1174,11 +1186,22 @@ export default function App() {
           .then((data) => {
             if (data?.state) applyCommercialState(data.state);
             void refreshFinanceState();
+            if (action === 'rates') {
+              setBannerNotice(
+                `${commercial.name} saved to Cloud SQL and active in the Commercial Rate Engine.`
+              );
+            }
           })
-          .catch(() => {
-            // Keep optimistic commercial property state visible if persistence fails
+          .catch((err) => {
+            setProperties((prev) => prev.filter((p) => p.id !== commercial.id));
+            setBannerNotice(
+              err instanceof Error
+                ? `Failed to save ${commercial.name} to Cloud SQL: ${err.message}`
+                : `Failed to save ${commercial.name} to Cloud SQL.`
+            );
           });
       } else {
+        setProperties((prev) => [commercial, ...prev]);
         pushAudit(
           'RESORT-01 / RESORT-02',
           'Rates',
@@ -1223,11 +1246,11 @@ export default function App() {
       setPreselectedEnquiryPropId(commercial.id);
       setActiveModule('enquiries');
       setBannerNotice(
-        `${commercial.name} interfaced into the Enquiry Pipeline. Complete guest details to generate a draft quote.`
+        `${commercial.name} queued in the Enquiry Pipeline. Complete guest details to generate a draft quote.`
       );
-    } else {
+    } else if (!persistencePending) {
       setBannerNotice(
-        `${commercial.name} is now active in the Commercial Rate Engine & MV-TAX-2025-V1 Calculator.`
+        `${commercial.name} is active in the Commercial Rate Engine & MV-TAX-2025-V1 Calculator.`
       );
     }
 
