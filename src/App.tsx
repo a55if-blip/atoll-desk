@@ -846,7 +846,10 @@ export default function App() {
     }
   };
 
-  const handleConvertToBooking = async (enquiryId: string) => {
+  const handleConvertToBooking = async (
+    enquiryId: string,
+    bookingConfirmationRef: string
+  ) => {
     const enq = enquiries.find((e) => e.id === enquiryId);
     if (!enq) return;
     const prop = properties.find((p) => p.id === enq.propertyId);
@@ -884,6 +887,7 @@ export default function App() {
           supplierPayableUsd: breakdown.supplierNetUsd,
           commissionUsd: breakdown.agencyCommissionUsd,
           defaultCommissionPct: prop.defaultCommissionPct,
+          bookingConfirmationRef,
         }),
       });
       const data = await res.json();

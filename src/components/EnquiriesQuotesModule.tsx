@@ -37,7 +37,7 @@ interface EnquiriesQuotesModuleProps {
   onCreateEnquiry: (enquiry: Omit<EnquiryRecord, 'id' | 'receivedAt'>) => void;
   onVerifyContact: (enquiryId: string) => void;
   onApproveQuotation: (enquiryId: string) => void;
-  onConvertToBooking: (enquiryId: string) => void;
+  onConvertToBooking: (enquiryId: string, bookingConfirmationRef: string) => void;
   onPromoteInterceptedLead: (lead: InterceptedLead) => void;
   onAddScoredLead: (lead: InterceptedLead) => void;
 }
@@ -60,6 +60,8 @@ export function EnquiriesQuotesModule({
   const [subTab, setSubTab] = useState<'interception' | 'pipeline'>('interception');
   const [channelFilter, setChannelFilter] = useState<'all' | 'Email' | 'WhatsApp'>('all');
   const [showNewForm, setShowNewForm] = useState(false);
+  const [confirmingEnquiryId, setConfirmingEnquiryId] = useState<string | null>(null);
+  const [confirmationRefInput, setConfirmationRefInput] = useState('');
 
   // MSRA Lead Interception Filters & Live Scorer
   const [tierFilter, setTierFilter] = useState<'all' | 'HOT' | 'WARM' | 'COOL'>('all');
@@ -971,20 +973,66 @@ export function EnquiriesQuotesModule({
                               )}
 
                             {enq.humanApprovedToSend && enq.quoteStatus === 'Approved Ready' && (
-                              <button
-                                type="button"
-                                onClick={() => onConvertToBooking(enq.id)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-800 text-white text-xs font-medium hover:bg-emerald-700"
-                              >
-                                <Briefcase className="w-3.5 h-3.5" />
-                                <span>Confirm Booking & Post AR/AP</span>
-                              </button>
+                              confirmingEnquiryId === enq.id ? (
+                                <div className="flex flex-col items-end gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
+                                  <input
+                                    type="text"
+                                    value={confirmationRefInput}
+                                    onChange={(e) => setConfirmationRefInput(e.target.value)}
+                                    placeholder="Supplier Conf Ref (e.g. CONF-8841)"
+                                    className="w-52 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs text-slate-900"
+                                  />
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setConfirmingEnquiryId(null);
+                                        setConfirmationRefInput('');
+                                      }}
+                                      className="px-2.5 py-1 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={confirmationRefInput.trim().length < 4}
+                                      onClick={() => {
+                                        onConvertToBooking(enq.id, confirmationRefInput.trim());
+                                        setConfirmingEnquiryId(null);
+                                        setConfirmationRefInput('');
+                                      }}
+                                      className="px-2.5 py-1 rounded bg-emerald-800 text-white text-[11px] font-medium hover:bg-emerald-700 disabled:opacity-50"
+                                    >
+                                      Post AR/AP
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmingEnquiryId(enq.id);
+                                    setConfirmationRefInput(`CONF-${enq.id}`);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-800 text-white text-xs font-medium hover:bg-emerald-700"
+                                >
+                                  <Briefcase className="w-3.5 h-3.5" />
+                                  <span>Confirm Booking & Post AR/AP</span>
+                                </button>
+                              )
                             )}
 
                             {enq.quoteStatus === 'Booked' && (
-                              <span className="text-xs text-slate-500">
-                                Approved by {enq.approvedBy}
-                              </span>
+                              <div className="text-right space-y-0.5">
+                                <span className="block text-xs text-slate-500">
+                                  Approved by {enq.approvedBy}
+                                </span>
+                                {enq.bookingConfirmationRef && (
+                                  <span className="block text-[11px] font-mono text-emerald-700">
+                                    Ref: {enq.bookingConfirmationRef}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </div>
                         </td>

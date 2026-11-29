@@ -968,8 +968,11 @@ export async function createBookingFinanceTx(payload: {
   defaultCommissionPct: number;
   approvedBy: string;
   userId?: number | null;
+  txOverride?: any;
 }) {
-  await ensureFinanceSeeded();
+  if (!payload.txOverride) {
+    await ensureFinanceSeeded();
+  }
 
   const lines: JournalLine[] = [
     {
@@ -996,6 +999,14 @@ export async function createBookingFinanceTx(payload: {
   if (!check.valid) throw new Error(check.error || 'Booking journal unbalanced.');
 
   if (!isDatabaseConfigured()) {
+    const existingLink = memoryFinance.bookingLinks.find(
+      (b) => b.enquiryId === payload.enquiryId
+    );
+    if (existingLink) {
+      throw new Error(
+        `Booking finance record already exists for enquiry ${payload.enquiryId} (${existingLink.bookingRef}).`
+      );
+    }
     const bookingRef = nextMemId('BK-2611-', memoryFinance.bookingLinks, 102);
     const journalId = nextMemId('JRN-2026-', memoryFinance.journals, 0, 3);
     memoryFinance.bookingLinks.push({
@@ -1030,7 +1041,7 @@ export async function createBookingFinanceTx(payload: {
     memoryFinance.auditEvents.unshift({
       id: nextMemId('AUD-', memoryFinance.auditEvents, 904),
       timestamp: nowStamp(),
-      actor: 'FIN-01 / FIN-02',
+      actor: payload.approvedBy,
       domain: 'Accounting',
       action: `Converted ${payload.enquiryId} to Booking ${bookingRef}`,
       detail: `Posted balanced ${journalId}: AR ${formatUsd(payload.guestInvoiceUsd)}, AP ${formatUsd(payload.supplierPayableUsd)}, Comm ${formatUsd(payload.commissionUsd)}.`,
@@ -1038,8 +1049,18 @@ export async function createBookingFinanceTx(payload: {
     return { bookingRef, journalId };
   }
 
-  return await withTransientDbRetry(() =>
-    db.transaction(async (tx) => {
+  const runInTx = async (tx: any) => {
+    const existingLink = await tx
+      .select({ bookingRef: bookingFinanceLinks.bookingRef })
+      .from(bookingFinanceLinks)
+      .where(eq(bookingFinanceLinks.enquiryId, payload.enquiryId))
+      .limit(1);
+    if (existingLink.length > 0) {
+      throw new Error(
+        `Booking finance record already exists for enquiry ${payload.enquiryId} (${existingLink[0].bookingRef}).`
+      );
+    }
+
     const bookingRef = await nextBookingRef(tx);
     const journalId = await nextJournalId(tx);
 
@@ -1088,15 +1109,20 @@ export async function createBookingFinanceTx(payload: {
     await tx.insert(auditEvents).values({
       id: audId,
       eventTimestamp: nowStamp(),
-      actor: 'FIN-01 / FIN-02',
+      actor: payload.approvedBy.slice(0, 120),
       domain: 'Accounting',
       action: `Converted ${payload.enquiryId} to Booking ${bookingRef}`,
       detail: `Posted balanced ${journalId}: AR ${formatUsd(payload.guestInvoiceUsd)}, AP ${formatUsd(payload.supplierPayableUsd)}, Comm ${formatUsd(payload.commissionUsd)}.`,
     });
 
     return { bookingRef, journalId };
-  })
-  );
+  };
+
+  if (payload.txOverride) {
+    return await runInTx(payload.txOverride);
+  }
+
+  return await withTransientDbRetry(() => db.transaction(runInTx));
 }
 
 export async function recordGuestPaymentTx(payload: {
@@ -1669,14 +1695,17 @@ export async function reconcileBankFeedLineTx(payload: {
   );
 }
 
-export async function insertAuditEventRow(payload: {
-  actor: string;
-  domain: AuditEvent['domain'];
-  action: string;
-  detail: string;
-}) {
-  await ensureFinanceSeeded();
+export async function insertAuditEventRow(
+  payload: {
+    actor: string;
+    domain: AuditEvent['domain'];
+    action: string;
+    detail: string;
+  },
+  txOverride?: any
+) {
   if (!isDatabaseConfigured()) {
+    await ensureFinanceSeeded();
     const id = nextMemId('AUD-', memoryFinance.auditEvents, 904);
     const ts = nowStamp();
     memoryFinance.auditEvents.unshift({
@@ -1689,19 +1718,25 @@ export async function insertAuditEventRow(payload: {
     });
     return { id, timestamp: ts };
   }
-  return await withTransientDbRetry(() =>
-    db.transaction(async (tx) => {
-      const id = await nextAuditId(tx);
-      const ts = nowStamp();
-      await tx.insert(auditEvents).values({
-        id,
-        eventTimestamp: ts,
-        actor: payload.actor.slice(0, 120),
-        domain: payload.domain,
-        action: payload.action.slice(0, 180),
-        detail: payload.detail.slice(0, 500),
-      });
-      return { id, timestamp: ts };
-    })
-  );
+
+  const writeRow = async (tx: any) => {
+    const id = await nextAuditId(tx);
+    const ts = nowStamp();
+    await tx.insert(auditEvents).values({
+      id,
+      eventTimestamp: ts,
+      actor: payload.actor.slice(0, 120),
+      domain: payload.domain,
+      action: payload.action.slice(0, 180),
+      detail: payload.detail.slice(0, 500),
+    });
+    return { id, timestamp: ts };
+  };
+
+  if (txOverride) {
+    return await writeRow(txOverride);
+  }
+
+  await ensureFinanceSeeded();
+  return await withTransientDbRetry(() => db.transaction(writeRow));
 }

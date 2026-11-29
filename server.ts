@@ -20,6 +20,8 @@ import {
 import {
   CLOUD_SQL_PROJECT_ID,
   CLOUD_SQL_REGION,
+  isDatabaseConfigured,
+  isPersistenceRequired,
   verifyCloudSqlConnection,
 } from './src/lib/db.ts';
 import {
@@ -54,11 +56,12 @@ import { whatsappWebManager } from './src/server/whatsappWebManager.ts';
 import { parseMsraEnquiryBatch } from './src/utils/msraEnquiryParser.ts';
 import {
   approveEnquiryQuoteTx,
+  confirmBookingAtomicTx,
   createEnquiryTx,
   getCommercialState,
   ingestRateTripletTx,
-  markEnquiryBookedTx,
   updateAvailabilityRecordTx,
+  updateEnquiryQuoteTx,
   upsertCommercialPropertyTx,
   verifyEnquiryContactTx,
 } from './src/db/commercialRepository.ts';
@@ -187,6 +190,11 @@ function formatGeminiError(error: any): { status: number; message: string } {
 }
 
 async function startServer() {
+  if (isPersistenceRequired() && !isDatabaseConfigured()) {
+    throw new Error(
+      'Refusing to start in persistence-required mode without Cloud SQL PostgreSQL configuration.'
+    );
+  }
   const app = express();
   app.use(express.json({ limit: '25mb' }));
 
@@ -228,12 +236,13 @@ async function startServer() {
       raw.includes('Selected-history guard') ||
       raw.includes('Capture is paused') ||
       raw.includes('Security policy block') ||
+      raw.includes('Booked') ||
       raw.includes('providerMessageId');
 
     if (isBusinessError) {
       const status = raw.includes('not found')
         ? 404
-        : raw.includes('already')
+        : raw.includes('already') || raw.includes('Booked')
         ? 409
         : 400;
       return { status, message: raw };
@@ -333,6 +342,7 @@ async function startServer() {
         supplierPayableUsd,
         commissionUsd,
         defaultCommissionPct = 15,
+        bookingConfirmationRef,
       } = req.body ?? {};
 
       if (
@@ -342,6 +352,7 @@ async function startServer() {
         !propertyName ||
         !supplierName ||
         !checkIn ||
+        !bookingConfirmationRef ||
         !Number.isFinite(Number(nights)) ||
         !Number.isFinite(Number(guestInvoiceUsd)) ||
         !Number.isFinite(Number(supplierPayableUsd)) ||
@@ -349,28 +360,36 @@ async function startServer() {
       ) {
         return res.status(400).json({
           ok: false,
-          error: 'Complete booking details and financial amounts are required.',
+          error:
+            'Complete booking details, financial amounts, and supplier bookingConfirmationRef are required.',
         });
       }
 
       const actor = formatVerifiedOperator(req.dbUser!);
+      const confRef = String(bookingConfirmationRef).trim();
 
-      const result = await createBookingFinanceTx({
+      const result = await confirmBookingAtomicTx({
         enquiryId: String(enquiryId),
-        guestName: String(guestName),
-        propertyId: String(propertyId),
-        propertyName: String(propertyName),
-        supplierName: String(supplierName),
-        checkIn: String(checkIn),
-        nights: Number(nights),
-        guestInvoiceUsd: Number(guestInvoiceUsd),
-        supplierPayableUsd: Number(supplierPayableUsd),
-        commissionUsd: Number(commissionUsd),
-        defaultCommissionPct: Number(defaultCommissionPct),
-        approvedBy: actor,
-        userId: req.dbUser?.id ?? null,
+        bookingConfirmationRef: confRef,
+        actor,
+        createFinanceRecord: (txOverride) =>
+          createBookingFinanceTx({
+            enquiryId: String(enquiryId),
+            guestName: String(guestName),
+            propertyId: String(propertyId),
+            propertyName: String(propertyName),
+            supplierName: String(supplierName),
+            checkIn: String(checkIn),
+            nights: Number(nights),
+            guestInvoiceUsd: Number(guestInvoiceUsd),
+            supplierPayableUsd: Number(supplierPayableUsd),
+            commissionUsd: Number(commissionUsd),
+            defaultCommissionPct: Number(defaultCommissionPct),
+            approvedBy: actor,
+            userId: req.dbUser?.id ?? null,
+            txOverride,
+          }),
       });
-      await markEnquiryBookedTx({ enquiryId: String(enquiryId) });
       const [state, commercialState] = await Promise.all([
         getFinanceState(),
         getCommercialState(),
@@ -543,6 +562,16 @@ async function startServer() {
     next();
   });
 
+  app.get('/api/commercial/health', async (_req, res) => {
+    try {
+      const health = await verifyCloudSqlConnection();
+      res.json(health);
+    } catch (error: any) {
+      const safe = sanitizeFinanceError(error, 'Commercial database health check failed.');
+      res.status(safe.status).json({ ok: false, error: safe.message });
+    }
+  });
+
   app.get('/api/commercial/state', async (_req, res) => {
     try {
       const state = await getCommercialState();
@@ -707,6 +736,46 @@ async function startServer() {
       });
     } catch (error: any) {
       const safe = sanitizeFinanceError(error, 'Failed to create enquiry.');
+      res.status(safe.status).json({ ok: false, error: safe.message });
+    }
+  });
+
+  app.patch('/api/commercial/enquiries/:id', async (req: AuthRequest, res) => {
+    try {
+      const enquiryId = String(req.params.id || '').trim();
+      if (!enquiryId) {
+        return res.status(400).json({ ok: false, error: 'enquiryId is required.' });
+      }
+      const body = req.body ?? {};
+      const actor = formatVerifiedOperator(req.dbUser!);
+      const result = await updateEnquiryQuoteTx({
+        enquiryId,
+        patch: {
+          roomCategoryId: body.roomCategoryId ? String(body.roomCategoryId) : undefined,
+          checkIn: body.checkIn ? String(body.checkIn) : undefined,
+          nights: body.nights !== undefined ? Number(body.nights) : undefined,
+          adults: body.adults !== undefined ? Number(body.adults) : undefined,
+          children: body.children !== undefined ? Number(body.children) : undefined,
+          mealPlan: body.mealPlan,
+          quotedTotalUsd:
+            typeof body.quotedTotalUsd === 'number' ? body.quotedTotalUsd : undefined,
+          supplierCostUsd:
+            typeof body.supplierCostUsd === 'number' ? body.supplierCostUsd : undefined,
+          commissionUsd:
+            typeof body.commissionUsd === 'number' ? body.commissionUsd : undefined,
+          blockReason: typeof body.blockReason === 'string' ? body.blockReason : undefined,
+        },
+        actor,
+      });
+      const [state, financeState] = await Promise.all([getCommercialState(), getFinanceState()]);
+      res.json({
+        ok: true,
+        ...result,
+        state,
+        auditEvents: financeState.auditEvents,
+      });
+    } catch (error: any) {
+      const safe = sanitizeFinanceError(error, 'Failed to update enquiry quotation.');
       res.status(safe.status).json({ ok: false, error: safe.message });
     }
   });
