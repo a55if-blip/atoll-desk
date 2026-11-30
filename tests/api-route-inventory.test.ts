@@ -140,7 +140,7 @@ test("audit write actor is server-derived, not caller-supplied", () => {
     serverSrc.indexOf("app.post('/api/finance/audit'") + 900,
   );
   assert.ok(
-    auditHandler.includes("req.dbUser"),
+    auditHandler.includes("verifiedActor(req)"),
     "audit actor is not derived from verified identity",
   );
   assert.ok(

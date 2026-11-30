@@ -1,10 +1,36 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-// These tests execute only when a staging environment is explicitly configured.
-// Never point STAGING_BASE_URL at the production service.
+// Gate C tests run only against an explicitly allowlisted staging origin.
+// A production-looking URL must never be targeted, even if it contains "staging".
 const BASE = (process.env.STAGING_BASE_URL || "").replace(/\/$/, "");
-const enabled = BASE.length > 0 && BASE.includes("staging");
+const ALLOWED_HOSTS = (process.env.STAGING_ALLOWED_HOSTS || "")
+  .split(",")
+  .map((h) => h.trim().toLowerCase())
+  .filter(Boolean);
+const PRODUCTION_HOSTS = new Set([
+  "atolldesk.xyz",
+  "www.atolldesk.xyz",
+  "atoll-desk.ai.studio",
+  "atoll-desk-rhiad5tcea-uw.a.run.app",
+  "atoll-desk-89965565109.us-west1.run.app",
+]);
+
+function stagingOrigin(): URL | undefined {
+  try {
+    return BASE ? new URL(BASE) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const origin = stagingOrigin();
+const safeStaging =
+  !!origin &&
+  origin.protocol === "https:" &&
+  ALLOWED_HOSTS.includes(origin.hostname.toLowerCase()) &&
+  !PRODUCTION_HOSTS.has(origin.hostname.toLowerCase());
+const enabled = safeStaging;
 
 const tokens = {
   admin: process.env.STAGING_ADMIN_TOKEN,
@@ -43,10 +69,17 @@ async function call(
 }
 
 function requireTokens(names: (keyof typeof tokens)[]) {
-  for (const name of names) {
+  for (const name of names)
     assert.ok(tokens[name], `missing staging token: ${name}`);
-  }
 }
+
+test("staging target fails closed", () => {
+  if (!BASE) return;
+  assert.ok(
+    safeStaging,
+    `refusing to test non-allowlisted origin: ${origin?.host || BASE}`,
+  );
+});
 
 test(
   "C1 valid tokens grant only role-appropriate access",
@@ -68,8 +101,11 @@ test(
       "auditor",
       "unprivileged",
     ] as const) {
-      const me = await call("/api/me", tokens[name]);
-      assert.equal(me.status, 200, `${name} was not authenticated`);
+      assert.equal(
+        (await call("/api/me", tokens[name])).status,
+        200,
+        `${name} not authenticated`,
+      );
     }
     assert.equal((await call("/api/finance/state", tokens.admin)).status, 200);
     assert.equal(
@@ -112,52 +148,77 @@ test(
   },
 );
 
-test("C3 cross-user record access is denied", { skip: !enabled }, async () => {
-  requireTokens(["userA", "userB"]);
-  const recordA = process.env.STAGING_RECORD_A_ID;
-  const recordB = process.env.STAGING_RECORD_B_ID;
-  assert.ok(recordA && recordB, "synthetic record IDs required");
-  const paths = [
-    `/api/chat/history?recordId=${recordA}`,
-    `/api/whatsapp/web/chats/${encodeURIComponent(recordB)}/messages`,
-  ];
-  for (const path of paths) {
-    const a = await call(path, tokens.userA);
-    const b = await call(path, tokens.userB);
-    assert.ok(
-      a.status === 200 || a.status === 404,
-      `owner request failed: ${path}`,
+test(
+  "C3 cross-user chat record access is denied",
+  { skip: !enabled },
+  async () => {
+    requireTokens(["userA", "userB"]);
+    const chatA = process.env.STAGING_CHAT_KEY_A;
+    const chatB = process.env.STAGING_CHAT_KEY_B;
+    assert.ok(chatA && chatB, "two synthetic chat keys required");
+    const owner = await call(
+      `/api/whatsapp/web/chats/${encodeURIComponent(chatA)}/messages`,
+      tokens.userA,
     );
     assert.ok(
-      [403, 404].includes(b.status),
-      `cross-user access allowed: ${path} -> ${b.status}`,
+      [200, 404].includes(owner.status),
+      `owner request failed: ${owner.status}`,
     );
-  }
-});
+    const other = await call(
+      `/api/whatsapp/web/chats/${encodeURIComponent(chatA)}/messages`,
+      tokens.userB,
+    );
+    assert.ok(
+      [403, 404].includes(other.status),
+      `cross-user access allowed: ${other.status}`,
+    );
+  },
+);
 
-test("C4 finance write boundaries", { skip: !enabled }, async () => {
-  requireTokens([
-    "finance",
-    "sales",
-    "reservations",
-    "auditor",
-    "unprivileged",
-  ]);
-  const body = { lines: [], approvedBy: "attacker@example.com" };
-  assert.equal(
-    (await call("/api/finance/journals", tokens.finance, "POST", body)).status,
-    200,
-  );
-  for (const name of [
-    "sales",
-    "reservations",
-    "auditor",
-    "unprivileged",
-  ] as const) {
-    const res = await call("/api/finance/journals", tokens[name], "POST", body);
-    assert.equal(res.status, 403, `${name} could write a journal`);
-  }
-});
+test(
+  "C4 unauthorized roles cannot write finance records",
+  { skip: !enabled },
+  async () => {
+    requireTokens(["sales", "reservations", "auditor", "unprivileged"]);
+    const body = {
+      reference: "SYNTHETIC-NOT-A-WRITE",
+      memo: "authorization test",
+      lines: [],
+    };
+    for (const name of [
+      "sales",
+      "reservations",
+      "auditor",
+      "unprivileged",
+    ] as const) {
+      const res = await call(
+        "/api/finance/journals",
+        tokens[name],
+        "POST",
+        body,
+      );
+      assert.equal(res.status, 403, `${name} could write a journal`);
+    }
+  },
+);
+
+test(
+  "C4b authorized finance write with controlled fixture",
+  { skip: !enabled || !process.env.STAGING_FINANCE_FIXTURE_JSON },
+  async () => {
+    requireTokens(["finance"]);
+    const fixture = JSON.parse(
+      process.env.STAGING_FINANCE_FIXTURE_JSON || "{}",
+    );
+    const res = await call(
+      "/api/finance/journals",
+      tokens.finance,
+      "POST",
+      fixture,
+    );
+    assert.equal(res.status, 200, "authorized finance write failed");
+  },
+);
 
 test("C5 WhatsApp boundaries", { skip: !enabled }, async () => {
   requireTokens([

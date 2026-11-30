@@ -6,6 +6,14 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { getGeminiClient } from './src/server/geminiClient.ts';
 import { type AuthRequest, requireAnyRole, requireAuth } from './src/middleware/auth.ts';
+
+// Audit identity must be stable and verified; display names are mutable metadata.
+function verifiedActor(req: AuthRequest): string {
+  const uid = String(req.user?.uid || '');
+  const email = String(req.user?.email || '').trim().toLowerCase();
+  if (uid) return email ? `${uid} (${email})` : uid;
+  return String(req.dbUser?.email || 'Authenticated Finance Operator');
+}
 import {
   clearChatSession,
   deletePropertyMedia,
@@ -289,7 +297,7 @@ async function startServer() {
           error: 'reference, memo, and balanced journal lines are required.',
         });
       }
-      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
+      const actor = verifiedActor(req);
 
       const result = await postJournalEntryTx({
         reference: String(reference),
@@ -312,7 +320,7 @@ async function startServer() {
       if (!entryId) {
         return res.status(400).json({ ok: false, error: 'Journal entry ID is required.' });
       }
-      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
+      const actor = verifiedActor(req);
 
       const result = await reverseJournalEntryTx({
         entryId,
@@ -361,7 +369,7 @@ async function startServer() {
         });
       }
 
-      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
+      const actor = verifiedActor(req);
 
       const result = await createBookingFinanceTx({
         enquiryId: String(enquiryId),
@@ -395,7 +403,7 @@ async function startServer() {
         if (!bookingRef) {
           return res.status(400).json({ ok: false, error: 'bookingRef is required.' });
         }
-        const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
+        const actor = verifiedActor(req);
 
         const result = await recordGuestPaymentTx({
           bookingRef,
@@ -420,7 +428,7 @@ async function startServer() {
         if (!bookingRef) {
           return res.status(400).json({ ok: false, error: 'bookingRef is required.' });
         }
-        const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
+        const actor = verifiedActor(req);
 
         const result = await settleSupplierPayableTx({
           bookingRef,
@@ -442,7 +450,7 @@ async function startServer() {
       if (!refundId) {
         return res.status(400).json({ ok: false, error: 'refundId is required.' });
       }
-      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
+      const actor = verifiedActor(req);
 
       const result = await approveRefundCaseTx({
         refundId,
@@ -462,7 +470,7 @@ async function startServer() {
       if (!refundId) {
         return res.status(400).json({ ok: false, message: 'refundId is required.' });
       }
-      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
+      const actor = verifiedActor(req);
 
       const result = await executeRefundCaseTx({
         refundId,
@@ -484,7 +492,7 @@ async function startServer() {
       if (!feedId || !journalId) {
         return res.status(400).json({ ok: false, error: 'feedId and journalId are required.' });
       }
-      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
+      const actor = verifiedActor(req);
 
       const result = await reconcileBankFeedLineTx({
         feedId,
@@ -508,7 +516,7 @@ async function startServer() {
           error: 'domain, action, and detail are required.',
         });
       }
-      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
+      const actor = verifiedActor(req);
       const safeDomain = ALLOWED_AUDIT_DOMAINS.has(String(domain))
         ? (String(domain) as
             | 'Rates'

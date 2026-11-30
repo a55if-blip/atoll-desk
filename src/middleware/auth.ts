@@ -26,7 +26,7 @@ export const requireAuth = async (
 
   const token = authHeader.split('Bearer ')[1];
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
+    const decodedToken = await adminAuth.verifyIdToken(token, true);
     req.user = decodedToken;
     const dbUser = await getOrCreateUser(
       decodedToken.uid,
