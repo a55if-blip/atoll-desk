@@ -2,6 +2,11 @@ import type { NextFunction, Request, Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
+import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+
+const configuredAudience = (process.env.FIREBASE_AUDIENCE || firebaseConfig.projectId).trim();
+// Fail closed when config still contains the repo placeholder.
+const EXPECTED_AUDIENCE = configuredAudience === 'SET_IN_DEPLOYMENT_ENV' ? '' : configuredAudience;
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
@@ -27,6 +32,10 @@ export const requireAuth = async (
   const token = authHeader.split('Bearer ')[1];
   try {
     const decodedToken = await adminAuth.verifyIdToken(token, true);
+    const audiences = Array.isArray(decodedToken.aud) ? decodedToken.aud : [decodedToken.aud];
+    if (!EXPECTED_AUDIENCE || !audiences.includes(EXPECTED_AUDIENCE)) {
+      return res.status(401).json({ error: 'Unauthorized: token audience is not accepted.' });
+    }
     req.user = decodedToken;
     const dbUser = await getOrCreateUser(
       decodedToken.uid,

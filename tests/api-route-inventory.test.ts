@@ -148,3 +148,12 @@ test("audit write actor is server-derived, not caller-supplied", () => {
     "audit accepts actor from body",
   );
 });
+
+test("Firebase audience is explicitly validated", () => {
+  const authSrc = readFileSync(
+    new URL("../src/middleware/auth.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(authSrc, /FIREBASE_AUDIENCE/);
+  assert.match(authSrc, /decodedToken\.aud/);
+});
