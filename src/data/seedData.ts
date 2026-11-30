@@ -1486,7 +1486,7 @@ export const INITIAL_CHANNEL_CONNECTIONS: ChannelConnection[] = [
   {
     id: 'ch-gmail-enq',
     channel: 'Gmail Enquiry Inbox',
-    identifier: 'maldivesreservationsagent@gmail.com',
+    identifier: 'Primary Guest Enquiry Inbox (configured)',
     role: 'Primary Guest Enquiry Inbox & Resort Contracting Correspondence',
     outboundPolicy: 'Draft-only (human_approved_to_send = false)',
     status: 'Active',
@@ -1495,7 +1495,7 @@ export const INITIAL_CHANNEL_CONNECTIONS: ChannelConnection[] = [
   {
     id: 'ch-gmail-admin',
     channel: 'Gmail Admin Account',
-    identifier: 'learnersds@gmail.com',
+    identifier: 'Separate Workspace Admin Account (configured)',
     role: 'Main Google Account — Workspace Admin & Google Ads Portfolio',
     outboundPolicy: 'Strictly isolated from guest auto-draft pipeline',
     status: 'Active',

@@ -1,3 +1,4 @@
+import { getMaldivesTodayIsoDate } from '../utils/businessDate';
 import {
   AcceptanceTestResult,
   AvailabilityRecord,
@@ -23,7 +24,8 @@ import {
 
 export const RATE_TTL_DAYS = 14;
 export const ACTIVE_TAX_RULE_VERSION = 'MV-TAX-2025-V1';
-export const REFERENCE_TODAY = '2026-11-29';
+export const REFERENCE_TODAY = getMaldivesTodayIsoDate();
+export const getTodayIsoDate = getMaldivesTodayIsoDate;
 
 const SOURCE_TIER_RANK: Record<SourceTier, number> = {
   supplier_contract: 4,
@@ -59,7 +61,7 @@ export function daysBetween(isoDateA: string, isoDateB: string): number {
 export function evaluateRateTriplet(
   candidate: Omit<RateRecord, 'status' | 'blockReason'>,
   existingRates: RateRecord[],
-  asOfDate: string = REFERENCE_TODAY
+  asOfDate: string = getMaldivesTodayIsoDate()
 ): {
   record: RateRecord;
   tierViolation: boolean;
@@ -217,7 +219,7 @@ export function assessOct2026GstAmendment(params: {
   supplyChannel?: SupplyChannel;
 }): { requiresAssessment: boolean; advisory: string } {
   const effectiveDate = '2026-10-01';
-  const checkIn = params.checkIn || REFERENCE_TODAY;
+  const checkIn = params.checkIn || getMaldivesTodayIsoDate();
   const channel = params.supplyChannel || 'local_agency';
   const isPostEffective = checkIn >= effectiveDate;
 
@@ -510,7 +512,7 @@ export function buildReversalJournal(
 ): JournalEntry {
   return {
     id: newId,
-    date: REFERENCE_TODAY,
+    date: getMaldivesTodayIsoDate(),
     reference: `REV-${original.reference}`,
     memo: `Formal reversal of ${original.id}: ${original.memo}`,
     postedBy: 'FIN-01 (General Ledger)',
@@ -618,7 +620,7 @@ export function runAutomatedAcceptanceSuite(params: {
           rateUsd: 999,
           sourceTier: 'public_bar',
           sourceUrl: 'https://public-ota.example.com',
-          collectedAt: REFERENCE_TODAY,
+          collectedAt: getMaldivesTodayIsoDate(),
           taxRuleVersion: ACTIVE_TAX_RULE_VERSION,
         },
         rates

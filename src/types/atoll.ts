@@ -111,6 +111,9 @@ export interface EnquiryRecord {
   quotedTotalUsd?: number;
   supplierCostUsd?: number;
   commissionUsd?: number;
+  quoteVersionHash?: string;
+  approvedQuoteHash?: string;
+  bookingConfirmationRef?: string;
 }
 
 export interface QuoteBreakdown {
@@ -368,6 +371,8 @@ export interface CatalogProperty {
   operator: string;
   ownerLessee: string;
   management?: string;
+  /** Candidate microsite URL on the company's registered domain. Not verified live. */
+  subdomainUrl: string;
   state: 'Operating' | 'Not Operating';
 }
 

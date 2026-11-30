@@ -28,6 +28,7 @@ import {
   TreasuryAccount,
 } from './types/atoll';
 import { useAuth } from './context/AuthContext';
+import { getMaldivesTimestamp } from './utils/businessDate';
 import {
   CHART_OF_ACCOUNTS,
   INITIAL_AD_CAMPAIGNS,
@@ -49,7 +50,6 @@ import {
 } from './data/seedData';
 import { INITIAL_JEV_MICRO_TASKS } from './data/jevMicroTasks';
 import {
-  REFERENCE_TODAY,
   calculateMaldivesStayQuote,
   evaluateAvailabilityWindow,
   evaluateRateTriplet,
@@ -96,10 +96,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
 };
 
 function nowStamp(): string {
-  const d = new Date();
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${REFERENCE_TODAY} ${hh}:${mm}`;
+  return getMaldivesTimestamp();
 }
 
 type FinanceErrorCode =
@@ -209,7 +206,7 @@ function getColdStartBackoffMs(attempt: number, retryAfterHeader?: string | null
 }
 
 export default function App() {
-  const { user, loading: authLoading, signInWithGoogle, signOutUser, getIdToken } = useAuth();
+  const { user, loading: authLoading, signInWithGoogle, signOutUser, getIdToken, authError } = useAuth();
   const [activeModule, setActiveModule] = useState<ModuleId>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
@@ -516,10 +513,21 @@ export default function App() {
   }, [user, refreshFinanceState]);
 
   useEffect(() => {
+    if (authLoading) return;
     let active = true;
     Promise.all([
       loadMaldivesCatalog(),
-      loadLeadInterceptionReport(),
+      user
+        ? getIdToken()
+            .then((token) => {
+              if (!token) return [] as InterceptedLead[];
+              return loadLeadInterceptionReport(token);
+            })
+            .catch((error) => {
+              console.warn('Protected lead report is not available for this account:', error);
+              return [] as InterceptedLead[];
+            })
+        : Promise.resolve([] as InterceptedLead[]),
       loadExtractedPlaybook(),
     ])
       .then(([catalog, leads, playbookJson]) => {
@@ -540,7 +548,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [getIdToken, authLoading, user]);
 
   const pushAudit = (
     actor: string,
@@ -607,15 +615,15 @@ export default function App() {
     pushAudit(
       'JEV-QA',
       'Governance',
-      `Executed 15-Point Acceptance Suite (${passed}/15 passed)`,
+      `Executed local acceptance precheck (${passed}/15 passed)`,
       passed === 15
-        ? 'All production invariants verified green.'
-        : 'Open reconciliation item detected in Treasury statement feed.'
+        ? 'Local workspace-state precheck is green. Staging/Gate C verification still required.'
+        : 'Local precheck detected an unresolved reconciliation item in seeded Treasury data.'
     );
     setBannerNotice(
       passed === 15
-        ? 'All 15 production readiness invariants passed.'
-        : `Acceptance suite completed: ${passed}/15 passed. Reconcile the unmatched card deposit in Treasury to achieve 15/15.`
+        ? 'Local precheck passed 15/15. This is not staging or production acceptance; Gate C/D evidence is still required.'
+        : `Local precheck: ${passed}/15 passed. Seeded unmatched card deposit remains unresolved. Run staging acceptance before release.`
     );
   };
 
@@ -1408,6 +1416,38 @@ export default function App() {
     setAdsInitialSubTab('channels');
     setActiveModule('ads_channels');
   }, []);
+
+  // The operational workspace must not render seed finance, guest, or connector
+  // information to anonymous visitors. Backend APIs enforce their own permissions.
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+        <div className="text-sm text-slate-300">Loading secure Atoll Desk session…</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
+        <section className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-8 shadow-2xl">
+          <div className="text-xs uppercase tracking-[0.24em] text-teal-300">Atoll Desk</div>
+          <h1 className="mt-3 text-2xl font-semibold">Sign in to your operations workspace</h1>
+          <p className="mt-3 text-sm leading-6 text-slate-300">
+            Resort enquiries, guest intelligence, WhatsApp sessions, finance and audit information are available only to authorized team members.
+          </p>
+          {authError && <p className="mt-4 rounded-lg bg-rose-950/60 p-3 text-sm text-rose-200">{authError}</p>}
+          <button
+            type="button"
+            onClick={signInWithGoogle}
+            className="mt-6 w-full rounded-lg bg-teal-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-teal-400"
+          >
+            Sign in with Google
+          </button>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">

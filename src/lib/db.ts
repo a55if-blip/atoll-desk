@@ -8,21 +8,15 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
-const DEFAULT_PROJECT_ID = 'integral-vim-515612-s9';
-const DEFAULT_REGION = 'asia-southeast1';
 const GCP_PROJECT_PATTERN = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const GCP_REGION_PATTERN = /^[a-z]+-[a-z]+\d+$/;
 const GCP_INSTANCE_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,97}$/;
 
 const rawProjectId = (process.env.CLOUD_SQL_PROJECT_ID || process.env.GCP_PROJECT_ID || '').trim();
-export const CLOUD_SQL_PROJECT_ID = GCP_PROJECT_PATTERN.test(rawProjectId)
-  ? rawProjectId
-  : DEFAULT_PROJECT_ID;
+export const CLOUD_SQL_PROJECT_ID = GCP_PROJECT_PATTERN.test(rawProjectId) ? rawProjectId : '';
 
 const rawRegion = (process.env.CLOUD_SQL_REGION || '').trim();
-export const CLOUD_SQL_REGION = GCP_REGION_PATTERN.test(rawRegion)
-  ? rawRegion
-  : DEFAULT_REGION;
+export const CLOUD_SQL_REGION = GCP_REGION_PATTERN.test(rawRegion) ? rawRegion : '';
 
 const rawInstance = (process.env.CLOUD_SQL_INSTANCE || '').trim();
 export const CLOUD_SQL_INSTANCE = GCP_INSTANCE_PATTERN.test(rawInstance) ? rawInstance : '';
@@ -76,9 +70,11 @@ export const CLOUD_SQL_CONFIG = {
   projectId: CLOUD_SQL_PROJECT_ID,
   region: CLOUD_SQL_REGION,
   instanceName: CLOUD_SQL_INSTANCE,
-  instanceConnectionName: CLOUD_SQL_INSTANCE
-    ? `${CLOUD_SQL_PROJECT_ID}:${CLOUD_SQL_REGION}:${CLOUD_SQL_INSTANCE}`
-    : `${CLOUD_SQL_PROJECT_ID}:${CLOUD_SQL_REGION}`,
+  instanceConnectionName:
+    (process.env.INSTANCE_CONNECTION_NAME || '').trim() ||
+    (CLOUD_SQL_PROJECT_ID && CLOUD_SQL_REGION && CLOUD_SQL_INSTANCE
+      ? `${CLOUD_SQL_PROJECT_ID}:${CLOUD_SQL_REGION}:${CLOUD_SQL_INSTANCE}`
+      : ''),
 } as const;
 
 const TRANSIENT_PG_CODES = new Set([
@@ -132,6 +128,26 @@ function detectRuntimeEnvironment(): RuntimeEnvironment {
     return 'production';
   }
   return 'development';
+}
+
+
+export function isPersistenceRequired(): boolean {
+  if (process.env.REQUIRE_POSTGRES === 'true') return true;
+  if (process.env.ALLOW_IN_MEMORY_FALLBACK === 'true') return false;
+  return detectRuntimeEnvironment() !== 'development';
+}
+
+export function isDatabaseConfigured(): boolean {
+  if ((process.env.DATABASE_URL || '').trim()) return true;
+  if ((process.env.SQL_HOST || '').trim()) return true;
+  const instanceConnectionName = (process.env.INSTANCE_CONNECTION_NAME || '').trim();
+  return Boolean(
+    instanceConnectionName &&
+    CLOUD_SQL_PROJECT_ID &&
+    CLOUD_SQL_REGION &&
+    (process.env.SQL_USER || '').trim() &&
+    (process.env.SQL_DB_NAME || '').trim()
+  );
 }
 
 function isLoopbackHost(host: string): boolean {

@@ -104,21 +104,23 @@ export function WhatsAppWebQrPanel({
 
   const fetchStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/whatsapp/web/status');
+      const headers = await authHeaders();
+      const res = await fetch('/api/whatsapp/web/status', { headers });
       if (!res.ok) return;
       const data: WaWebStatusPayload = await res.json();
       setWaStatus(data);
     } catch {
       // Transient polling error ignored
     }
-  }, []);
+  }, [authHeaders]);
 
   const fetchChats = useCallback(async () => {
     try {
       const params = new URLSearchParams();
       if (chatFilter !== 'all') params.set('filter', chatFilter);
       if (chatSearch.trim()) params.set('q', chatSearch.trim());
-      const res = await fetch(`/api/whatsapp/web/chats?${params.toString()}`);
+      const headers = await authHeaders();
+      const res = await fetch(`/api/whatsapp/web/chats?${params.toString()}`, { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (data.status) setWaStatus(data.status);
@@ -132,12 +134,13 @@ export function WhatsAppWebQrPanel({
     } catch {
       // Ignore transient poll errors
     }
-  }, [chatFilter, chatSearch]);
+  }, [authHeaders, chatFilter, chatSearch]);
 
   const fetchMessages = useCallback(async (chatKey: string) => {
     setLoadingMessages(true);
     try {
-      const res = await fetch(`/api/whatsapp/web/chats/${encodeURIComponent(chatKey)}/messages`);
+      const headers = await authHeaders();
+      const res = await fetch(`/api/whatsapp/web/chats/${encodeURIComponent(chatKey)}/messages`, { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.messages)) {
@@ -148,7 +151,7 @@ export function WhatsAppWebQrPanel({
     } finally {
       setLoadingMessages(false);
     }
-  }, []);
+  }, [authHeaders]);
 
   // Initial status & chat hydration
   useEffect(() => {

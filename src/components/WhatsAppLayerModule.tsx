@@ -279,19 +279,19 @@ const BRIDGE_VERIFICATION_STEPS = [
   },
   {
     id: 'step-env',
-    title: '05. Confirm Recorded Env & Cloud SQL Region (asia-southeast1)',
+    title: '05. Confirm the active Cloud SQL project, region and instance',
     detail:
-      'Exports CLOUD_SQL_REGION=asia-southeast1 and WHATSAPP_BRIDGE_PORT=8787 for project integral-vim-515612-s9 (bridge/* branch off main 119c1c4).',
+      'Do not assume a project or region from historical workspace notes. Confirm the active Cloud Run service configuration and Cloud SQL connection name before exporting deployment variables.',
     command:
-      'export CLOUD_SQL_REGION="asia-southeast1" WHATSAPP_BRIDGE_PORT="8787" && gcloud sql instances list --project=integral-vim-515612-s9 2>/dev/null || true && curl -sS "http://127.0.0.1:${WHATSAPP_BRIDGE_PORT}/status" || true',
+      'gcloud config get-value project && gcloud run services list --region="${REGION}" && gcloud sql instances list --project="${PROJECT_ID}" && curl -sS "http://127.0.0.1:${WHATSAPP_BRIDGE_PORT:-8787}/status" || true',
   },
 ];
 
 const SAMPLE_MSRA_ENQUIRY = `New rate enquiry from the One&Only Reethi Rah website
 
-Name: Tasmika Lala
-Email: tasmika@hotmail.com
-Phone: +27726119792
+Name: Sample Guest
+Email: guest@example.invalid
+Phone: 0000000000
 Country: South Africa
 Accommodation: Beach Villa With Pool
 Check-in: 2027-02-05
@@ -302,7 +302,7 @@ Notes:`;
 
 const ROLLOUT_CHECKLIST_MARKDOWN = `# JEV Nano Bot — WhatsApp & Customer Intelligence Rollout Checklist
 
-- **Google Cloud Project & Region:** \`integral-vim-515612-s9\` · \`CLOUD_SQL_REGION="asia-southeast1"\` · \`WHATSAPP_BRIDGE_PORT="8787"\`
+- **Google Cloud Project & Region:** Confirm from the active Cloud Run service and Cloud SQL connection name; do not rely on historical project IDs. · \`WHATSAPP_BRIDGE_PORT="8787"\`
 - **Branch Policy:** \`bridge/*\` feature branches off \`main\` (\`119c1c4\`)
 - **Selected Number Policy:** Existing business WhatsApp number (\`Maldives Reservations & Sales Agent\` · \`******3388\`)
 - **History Import Policy:** Selected customer and enquiry chats first (preview period, message count & capture funding before import)
@@ -377,7 +377,8 @@ export function WhatsAppLayerModule({
   const loadIntel = useCallback(async () => {
     setLoadingIntel(true);
     try {
-      const res = await fetch('/api/whatsapp/intel');
+      const headers = await authHeaders();
+      const res = await fetch('/api/whatsapp/intel', { headers });
       if (res.ok) {
         const data: WhatsAppIntelState = await res.json();
         setIntel(data);
@@ -390,12 +391,13 @@ export function WhatsAppLayerModule({
     } finally {
       setLoadingIntel(false);
     }
-  }, []);
+  }, [authHeaders]);
 
   const probeBridge = useCallback(async () => {
     setProbing(true);
     try {
-      const res = await fetch('/api/whatsapp/bridge-status');
+      const headers = await authHeaders();
+      const res = await fetch('/api/whatsapp/bridge-status', { headers });
       if (res.ok) {
         const data: BridgeStatusResponse = await res.json();
         setBridgeStatus(data);
@@ -420,7 +422,7 @@ export function WhatsAppLayerModule({
     } finally {
       setProbing(false);
     }
-  }, []);
+  }, [authHeaders]);
 
   useEffect(() => {
     loadIntel();
