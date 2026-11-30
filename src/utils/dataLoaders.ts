@@ -16,6 +16,36 @@ const ASSET_PATHS = {
 } as const;
 
 /**
+ * Registered company domain, evidenced by the reference microsite:
+ * "Maldives Sales and Reservations Agent Pvt Ltd" / sales@reservationsandsales.com.
+ * Subdomains generated here are candidate URLs, not verified live sites.
+ */
+export const RESERVATIONS_DOMAIN = 'reservationsandsales.com';
+
+function slugifySubdomainPart(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/&/g, 'and')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+}
+
+/** Assign unique candidate subdomain URLs across the whole catalog. */
+export function assignCatalogSubdomains(properties: CatalogProperty[]): CatalogProperty[] {
+  const used = new Set<string>();
+  return properties.map((p) => {
+    const base = slugifySubdomainPart(p.name) || p.id.toLowerCase();
+    const atoll = slugifySubdomainPart(p.atoll);
+    let slug = base;
+    if (used.has(slug)) slug = `${base}-${atoll || p.id.toLowerCase()}`;
+    if (used.has(slug)) slug = `${base}-${p.id.toLowerCase()}`;
+    used.add(slug);
+    return { ...p, subdomainUrl: `https://${slug}.${RESERVATIONS_DOMAIN}` };
+  });
+}
+
+/**
  * Resilient RFC-4180 CSV parser supporting embedded CRLF/LF newlines inside
  * quoted cells and tolerating occasional malformed quotes found in official
  * Maldives Ministry of Tourism CSV exports.
@@ -195,6 +225,7 @@ function mapCsvToCatalog(
       operator: firstLine(r['Operator']) || cleanCell(r['Operator']) || 'Direct Operator',
       ownerLessee: firstLine(r['Owner/Lesse']) || cleanCell(r['Owner/Lesse']) || '—',
       management: firstLine(r['Management']) || undefined,
+      subdomainUrl: '', // assigned after the full catalog is loaded and de-duplicated
       state,
     });
   }
@@ -224,7 +255,8 @@ export async function loadMaldivesCatalog(): Promise<{
   const resorts = mapCsvToCatalog(parseCsv(resText), 'resort');
   const hotels = mapCsvToCatalog(parseCsv(hotText), 'hotel');
   const guesthouses = mapCsvToCatalog(parseCsv(ghText), 'guesthouse');
-  const properties = [...resorts, ...hotels, ...guesthouses];
+  const mapped = [...resorts, ...hotels, ...guesthouses];
+  const properties = assignCatalogSubdomains(mapped);
 
   let totalRooms = 0;
   let totalBeds = 0;

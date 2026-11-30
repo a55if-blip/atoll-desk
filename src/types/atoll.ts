@@ -371,6 +371,8 @@ export interface CatalogProperty {
   operator: string;
   ownerLessee: string;
   management?: string;
+  /** Candidate microsite URL on the company's registered domain. Not verified live. */
+  subdomainUrl: string;
   state: 'Operating' | 'Not Operating';
 }
 
