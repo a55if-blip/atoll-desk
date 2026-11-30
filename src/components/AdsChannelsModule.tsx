@@ -808,7 +808,7 @@ export function AdsChannelsModule({
                     <td className="py-2.5 px-4 font-medium text-slate-900">Google AI Studio App (Active)</td>
                     <td className="py-2.5 px-4 font-mono text-teal-800">3ca8daf3-317a-4185-87a2-832a64a8499a</td>
                     <td className="py-2.5 px-4 text-slate-600">
-                      Atoll Desk (Build Mode) · Spanner Applet ID · Project <span className="font-mono">integral-vim-515612-s9</span> (applet_access_history.json)
+                      Atoll Desk (Build Mode) · Spanner Applet ID · historical project reference only; verify the active production project from Cloud Run configuration
                     </td>
                   </tr>
                   <tr>

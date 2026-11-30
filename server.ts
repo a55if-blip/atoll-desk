@@ -5,7 +5,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { getGeminiClient } from './src/server/geminiClient.ts';
-import { type AuthRequest, optionalAuth, requireAuth } from './src/middleware/auth.ts';
+import { type AuthRequest, requireAnyRole, requireAuth } from './src/middleware/auth.ts';
 import {
   clearChatSession,
   deletePropertyMedia,
@@ -21,6 +21,8 @@ import {
   CLOUD_SQL_PROJECT_ID,
   CLOUD_SQL_REGION,
   verifyCloudSqlConnection,
+  isDatabaseConfigured,
+  isPersistenceRequired,
 } from './src/lib/db.ts';
 import {
   approveRefundCaseTx,
@@ -177,12 +179,34 @@ function formatGeminiError(error: any): { status: number; message: string } {
 }
 
 async function startServer() {
+  if (isPersistenceRequired() && !isDatabaseConfigured()) {
+    throw new Error('Production requires an explicit PostgreSQL target. Set DATABASE_URL or Cloud SQL connection settings; refusing to start with an implicit local fallback.');
+  }
+
   const app = express();
   app.use(express.json({ limit: '25mb' }));
 
   // Authenticated profile sync
   app.get('/api/me', requireAuth, (req: AuthRequest, res) => {
     res.json({ user: req.dbUser });
+  });
+
+  app.get('/api/leads/interception-report', requireAuth, requireAnyRole('admin', 'sales', 'reservations'), (_req, res) => {
+    try {
+      const reportPath = path.join(__dirname, 'private-data', 'lead_interception_report_0546ca1d.json');
+      if (!fs.existsSync(reportPath)) {
+        res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+        return res.json([]);
+      }
+      const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+      if (!Array.isArray(report)) return res.status(500).json({ error: 'Lead report format is invalid.' });
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      res.json(report);
+    } catch (error) {
+      console.error('Unable to load protected lead report:', error);
+      res.status(503).json({ error: 'Lead report is temporarily unavailable.' });
+    }
   });
 
   // ============================================================================
@@ -233,6 +257,7 @@ async function startServer() {
     next();
   });
 
+  // Health is intentionally low-detail and can be used by infrastructure probes.
   app.get('/api/finance/health', async (_req, res) => {
     try {
       const health = await verifyCloudSqlConnection();
@@ -242,6 +267,8 @@ async function startServer() {
       res.status(safe.status).json({ ok: false, error: safe.message });
     }
   });
+
+  app.use('/api/finance', requireAuth, requireAnyRole('admin', 'finance'));
 
   app.get('/api/finance/state', async (_req, res) => {
     try {
@@ -253,19 +280,16 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/journals', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/journals', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const { reference, memo, approvedBy, lines } = req.body ?? {};
+      const { reference, memo, lines } = req.body ?? {};
       if (!reference || !memo || !Array.isArray(lines)) {
         return res.status(400).json({
           ok: false,
           error: 'reference, memo, and balanced journal lines are required.',
         });
       }
-      const actor =
-        typeof approvedBy === 'string' && approvedBy.trim()
-          ? approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
 
       const result = await postJournalEntryTx({
         reference: String(reference),
@@ -282,16 +306,13 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/journals/:id/reverse', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/journals/:id/reverse', requireAuth, async (req: AuthRequest, res) => {
     try {
       const entryId = String(req.params.id || '').trim();
       if (!entryId) {
         return res.status(400).json({ ok: false, error: 'Journal entry ID is required.' });
       }
-      const actor =
-        typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-          ? req.body.approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
 
       const result = await reverseJournalEntryTx({
         entryId,
@@ -306,7 +327,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/bookings', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/bookings', requireAuth, async (req: AuthRequest, res) => {
     try {
       const {
         enquiryId,
@@ -320,7 +341,6 @@ async function startServer() {
         supplierPayableUsd,
         commissionUsd,
         defaultCommissionPct = 15,
-        approvedBy,
       } = req.body ?? {};
 
       if (
@@ -341,10 +361,7 @@ async function startServer() {
         });
       }
 
-      const actor =
-        typeof approvedBy === 'string' && approvedBy.trim()
-          ? approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Hussain M. (Commercial Lead)';
+      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
 
       const result = await createBookingFinanceTx({
         enquiryId: String(enquiryId),
@@ -371,17 +388,14 @@ async function startServer() {
 
   app.post(
     '/api/finance/bookings/:bookingRef/guest-payment',
-    optionalAuth,
+    requireAuth,
     async (req: AuthRequest, res) => {
       try {
         const bookingRef = String(req.params.bookingRef || '').trim();
         if (!bookingRef) {
           return res.status(400).json({ ok: false, error: 'bookingRef is required.' });
         }
-        const actor =
-          typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-            ? req.body.approvedBy.trim()
-            : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+        const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
 
         const result = await recordGuestPaymentTx({
           bookingRef,
@@ -399,17 +413,14 @@ async function startServer() {
 
   app.post(
     '/api/finance/bookings/:bookingRef/supplier-settlement',
-    optionalAuth,
+    requireAuth,
     async (req: AuthRequest, res) => {
       try {
         const bookingRef = String(req.params.bookingRef || '').trim();
         if (!bookingRef) {
           return res.status(400).json({ ok: false, error: 'bookingRef is required.' });
         }
-        const actor =
-          typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-            ? req.body.approvedBy.trim()
-            : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+        const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
 
         const result = await settleSupplierPayableTx({
           bookingRef,
@@ -425,16 +436,13 @@ async function startServer() {
     }
   );
 
-  app.post('/api/finance/refunds/:id/approve', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/refunds/:id/approve', requireAuth, async (req: AuthRequest, res) => {
     try {
       const refundId = String(req.params.id || '').trim();
       if (!refundId) {
         return res.status(400).json({ ok: false, error: 'refundId is required.' });
       }
-      const actor =
-        typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-          ? req.body.approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
 
       const result = await approveRefundCaseTx({
         refundId,
@@ -448,16 +456,13 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/refunds/:id/execute', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/refunds/:id/execute', requireAuth, async (req: AuthRequest, res) => {
     try {
       const refundId = String(req.params.id || '').trim();
       if (!refundId) {
         return res.status(400).json({ ok: false, message: 'refundId is required.' });
       }
-      const actor =
-        typeof req.body?.approvedBy === 'string' && req.body.approvedBy.trim()
-          ? req.body.approvedBy.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'Mariyam Z. (Finance Controller)';
+      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
 
       const result = await executeRefundCaseTx({
         refundId,
@@ -472,17 +477,14 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/bank-feed/:id/reconcile', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/bank-feed/:id/reconcile', requireAuth, async (req: AuthRequest, res) => {
     try {
       const feedId = String(req.params.id || '').trim();
       const journalId = String(req.body?.journalId || '').trim();
       if (!feedId || !journalId) {
         return res.status(400).json({ ok: false, error: 'feedId and journalId are required.' });
       }
-      const actor =
-        typeof req.body?.actor === 'string' && req.body.actor.trim()
-          ? req.body.actor.trim()
-          : req.dbUser?.displayName || req.dbUser?.email || 'FIN-08 / Mariyam Z.';
+      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
 
       const result = await reconcileBankFeedLineTx({
         feedId,
@@ -497,15 +499,16 @@ async function startServer() {
     }
   });
 
-  app.post('/api/finance/audit', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/finance/audit', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const { actor, domain, action, detail } = req.body ?? {};
-      if (!actor || !domain || !action || !detail) {
+      const { domain, action, detail } = req.body ?? {};
+      if (!domain || !action || !detail) {
         return res.status(400).json({
           ok: false,
-          error: 'actor, domain, action, and detail are required.',
+          error: 'domain, action, and detail are required.',
         });
       }
+      const actor = req.dbUser?.displayName || req.dbUser?.email || 'Authenticated Finance Operator';
       const safeDomain = ALLOWED_AUDIT_DOMAINS.has(String(domain))
         ? (String(domain) as
             | 'Rates'
@@ -531,6 +534,9 @@ async function startServer() {
   });
 
   // ============================================================================
+  // All routes below expose customer data, pairing state, or WhatsApp controls.
+  app.use('/api/whatsapp', requireAuth, requireAnyRole('admin', 'sales', 'reservations'));
+
   // WhatsApp Bridge (Port 8787) Probe & Draft-Only Staging API
   // Enforces human_approved_to_send = false and raw_contact_persisted = false
   // ============================================================================
@@ -682,7 +688,7 @@ async function startServer() {
     'Completed',
   ]);
 
-  app.patch('/api/whatsapp/accounts/:id', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/accounts/:id', requireAuth, async (req: AuthRequest, res) => {
     try {
       const accountId = String(req.params.id || '').trim();
       const bodyStr = JSON.stringify(req.body ?? {});
@@ -713,7 +719,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/whatsapp/chats/:id/authorize', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/chats/:id/authorize', requireAuth, async (req: AuthRequest, res) => {
     try {
       const chatId = String(req.params.id || '').trim();
       if (typeof req.body?.authorizedForIntake !== 'boolean') {
@@ -737,7 +743,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/intake/extract', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/intake/extract', requireAuth, async (req: AuthRequest, res) => {
     try {
       const { chatId, providerMessageId } = req.body ?? {};
       if (!chatId || !providerMessageId) {
@@ -761,7 +767,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/msra-enquiries/ingest', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/msra-enquiries/ingest', requireAuth, async (req: AuthRequest, res) => {
     try {
       const { rawMessage, resortCodeOverride } = req.body ?? {};
       if (!rawMessage || typeof rawMessage !== 'string' || !rawMessage.trim()) {
@@ -844,7 +850,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/drafts/stage', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/drafts/stage', requireAuth, async (req: AuthRequest, res) => {
     try {
       const {
         customerId,
@@ -905,7 +911,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/whatsapp/approvals/:id', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/approvals/:id', requireAuth, async (req: AuthRequest, res) => {
     try {
       const approvalId = String(req.params.id || '').trim();
       const action = req.body?.action;
@@ -934,7 +940,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/whatsapp/checklist/:id', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/checklist/:id', requireAuth, async (req: AuthRequest, res) => {
     try {
       const itemId = String(req.params.id || '').trim();
       const status = req.body?.status;
@@ -955,7 +961,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/whatsapp/customers/:id/privacy', optionalAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/whatsapp/customers/:id/privacy', requireAuth, async (req: AuthRequest, res) => {
     try {
       const customerId = String(req.params.id || '').trim();
       const action = req.body?.action;
@@ -985,7 +991,7 @@ async function startServer() {
     res.json(whatsappWebManager.getStatus());
   });
 
-  app.post('/api/whatsapp/web/connect', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/connect', requireAuth, async (req: AuthRequest, res) => {
     try {
       const reset = req.body?.reset === true;
       const snapshot = await whatsappWebManager.startSession({ reset });
@@ -998,7 +1004,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/web/disconnect', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/disconnect', requireAuth, async (req: AuthRequest, res) => {
     try {
       const logout = req.body?.logout === true;
       const snapshot = await whatsappWebManager.disconnect({ logout });
@@ -1011,7 +1017,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/web/refresh-groups', optionalAuth, async (_req, res) => {
+  app.post('/api/whatsapp/web/refresh-groups', requireAuth, async (_req, res) => {
     try {
       const snapshot = await whatsappWebManager.refreshGroups();
       res.json({ ok: true, ...snapshot });
@@ -1049,7 +1055,7 @@ async function startServer() {
     res.json({ ok: true, chat, messages });
   });
 
-  app.post('/api/whatsapp/web/chats/:chatKey/import', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/chats/:chatKey/import', requireAuth, async (req: AuthRequest, res) => {
     try {
       const chatKey = String(req.params.chatKey || '').trim();
       if (!/^wa_[a-f0-9]{16}$/.test(chatKey)) {
@@ -1393,7 +1399,7 @@ async function startServer() {
   });
 
   // Live Grounded Property Intelligence (Google Search OR Google Maps on gemini-4-hydrogen)
-  app.post('/api/intel/ground', async (req, res) => {
+  app.post('/api/intel/ground', requireAuth, async (req: AuthRequest, res) => {
     try {
       const { query, mode = 'search', lat, lng } = req.body ?? {};
       if (!query || typeof query !== 'string' || !query.trim()) {
@@ -1482,7 +1488,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/chat', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
     try {
       const {
         sessionId = 'default-desk',
@@ -1586,6 +1592,10 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    app.get('/assets/aistudio/lead_interception_report_0546ca1d.json', (_req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.status(404).json({ error: 'Not found' });
+    });
     app.use(express.static(distDir));
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/')) return next();

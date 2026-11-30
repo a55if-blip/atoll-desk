@@ -42,26 +42,53 @@ export const requireAuth = async (
   }
 };
 
-export const optionalAuth = async (
-  req: AuthRequest,
-  _res: Response,
-  next: NextFunction
-) => {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split('Bearer ')[1];
-    try {
-      const decodedToken = await adminAuth.verifyIdToken(token);
-      req.user = decodedToken;
-      req.dbUser = await getOrCreateUser(
-        decodedToken.uid,
-        decodedToken.email || `${decodedToken.uid}@atolldesk.local`,
-        decodedToken.name || null,
-        decodedToken.picture || null
-      );
-    } catch {
-      // Allow anonymous read-only requests without failing
+export type AtollRole = 'admin' | 'finance' | 'sales' | 'reservations' | 'auditor';
+
+function configuredEmails(variable: string): Set<string> {
+  return new Set(
+    (process.env[variable] || '')
+      .split(',')
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+/**
+ * Authorization is deny-by-default. Roles may come from verified Firebase custom
+ * claims or explicit, deployment-managed email allowlists. Never trust a role,
+ * approver name, or permission supplied in the request body.
+ */
+export function requireAnyRole(...allowedRoles: AtollRole[]) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    const email = String(req.user?.email || '').trim().toLowerCase();
+    const verified = req.user?.email_verified === true;
+    const claimRole = req.user?.role;
+    const claimRoles = Array.isArray(req.user?.roles) ? req.user.roles : [];
+    const roles = new Set<string>([
+      ...(typeof claimRole === 'string' ? [claimRole] : []),
+      ...claimRoles.filter((role: unknown): role is string => typeof role === 'string'),
+    ]);
+
+    if (verified && configuredEmails('ATOLL_ADMIN_EMAILS').has(email)) {
+      roles.add('admin');
     }
-  }
-  next();
-};
+    if (verified && configuredEmails('ATOLL_FINANCE_EMAILS').has(email)) {
+      roles.add('finance');
+    }
+    if (verified && configuredEmails('ATOLL_SALES_EMAILS').has(email)) {
+      roles.add('sales');
+    }
+    if (verified && configuredEmails('ATOLL_RESERVATIONS_EMAILS').has(email)) {
+      roles.add('reservations');
+    }
+    if (verified && configuredEmails('ATOLL_AUDITOR_EMAILS').has(email)) {
+      roles.add('auditor');
+    }
+
+    const authorized = roles.has('admin') || allowedRoles.some((role) => roles.has(role));
+    if (!authorized) {
+      return res.status(403).json({ error: 'You do not have permission to access this Atoll Desk operation.' });
+    }
+    next();
+  };
+}

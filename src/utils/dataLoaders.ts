@@ -12,7 +12,6 @@ const ASSET_PATHS = {
   resorts: '/assets/aistudio/resorts_bcee1d0d.csv',
   hotels: '/assets/aistudio/hotels_36926d9b.csv',
   guesthouses: '/assets/aistudio/guesthouses_ed8d8882.csv',
-  leads: '/assets/aistudio/lead_interception_report_0546ca1d.json',
   playbook: '/assets/aistudio/whatsapp_sales_playbook_7ff22e74.json',
 } as const;
 
@@ -250,8 +249,12 @@ export async function loadMaldivesCatalog(): Promise<{
   };
 }
 
-export async function loadLeadInterceptionReport(): Promise<InterceptedLead[]> {
-  const res = await fetch(ASSET_PATHS.leads);
+export async function loadLeadInterceptionReport(idToken: string): Promise<InterceptedLead[]> {
+  if (!idToken) throw new Error('Sign in with an authorized sales account to view lead intelligence.');
+  const res = await fetch('/api/leads/interception-report', {
+    headers: { Authorization: `Bearer ${idToken}`, Accept: 'application/json' },
+    cache: 'no-store',
+  });
   if (!res.ok) throw new Error(`Failed to fetch lead interception report (${res.status})`);
   const data = await res.json();
   return Array.isArray(data) ? (data as InterceptedLead[]) : [];

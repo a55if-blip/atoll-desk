@@ -111,6 +111,9 @@ export interface EnquiryRecord {
   quotedTotalUsd?: number;
   supplierCostUsd?: number;
   commissionUsd?: number;
+  quoteVersionHash?: string;
+  approvedQuoteHash?: string;
+  bookingConfirmationRef?: string;
 }
 
 export interface QuoteBreakdown {
