@@ -53,13 +53,13 @@ const MCP_CONFIG_SNIPPET = `{
   "mcpServers": {
     "aistudio-project-bridge": {
       "command": "python3",
-      "args": ["/Users/asifm/.gemini/users/user1/.local/share/atoll-desk-mcp/aistudio_bridge_mcp.py"]
+      "args": ["$HOME/.local/share/atoll-desk-mcp/aistudio_bridge_mcp.py"]
     },
     "jev-nano-aistudio-collab": {
       "command": "python3",
-      "args": ["/Users/asifm/.local/share/atoll-desk-mcp/jev_nano_aistudio_mcp.py"],
+      "args": ["$HOME/.local/share/atoll-desk-mcp/jev_nano_aistudio_mcp.py"],
       "env": {
-        "JEV_MCP_STATE_DIR": "/Users/asifm/.local/share/atoll-desk-mcp"
+        "JEV_MCP_STATE_DIR": "$HOME/.local/share/atoll-desk-mcp"
       }
     }
   }
