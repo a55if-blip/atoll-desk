@@ -615,15 +615,15 @@ export default function App() {
     pushAudit(
       'JEV-QA',
       'Governance',
-      `Executed 15-Point Acceptance Suite (${passed}/15 passed)`,
+      `Executed local acceptance precheck (${passed}/15 passed)`,
       passed === 15
-        ? 'All production invariants verified green.'
-        : 'Open reconciliation item detected in Treasury statement feed.'
+        ? 'Local workspace-state precheck is green. Staging/Gate C verification still required.'
+        : 'Local precheck detected an unresolved reconciliation item in seeded Treasury data.'
     );
     setBannerNotice(
       passed === 15
-        ? 'All 15 production readiness invariants passed.'
-        : `Acceptance suite completed: ${passed}/15 passed. Reconcile the unmatched card deposit in Treasury to achieve 15/15.`
+        ? 'Local precheck passed 15/15. This is not staging or production acceptance; Gate C/D evidence is still required.'
+        : `Local precheck: ${passed}/15 passed. Seeded unmatched card deposit remains unresolved. Run staging acceptance before release.`
     );
   };
 
