@@ -11,3 +11,8 @@ coverage/
 private-data/*
 !private-data/.gitkeep
 !private-data/README.md
+
+# Local container credentials
+.atoll-desk-login.txt
+.env.proxy
+.env.app

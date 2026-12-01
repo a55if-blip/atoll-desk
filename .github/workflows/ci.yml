@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "security/**"
+      - "fix/**"
+      - "partner-dashboard-release"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: atoll_desk_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d atoll_desk_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      FIREBASE_PROJECT_ID: atoll-desk-ci-test-project
+      FIREBASE_AUDIENCE: atoll-desk-ci-test-project
+      VITE_FIREBASE_API_KEY: ci-test-firebase-api-key-not-real
+      VITE_FIREBASE_AUTH_DOMAIN: atoll-desk-ci-test-project.firebaseapp.com
+      VITE_FIREBASE_PROJECT_ID: atoll-desk-ci-test-project
+      VITE_FIREBASE_APP_ID: 1:123456789:web:ci-test
+      VITE_FIREBASE_MESSAGING_SENDER_ID: "123456789"
+      VITE_GOOGLE_MAPS_API_KEY: ci-test-maps-key-not-real
+      RETIRED_MAPS_KEY: retired-ci-test-maps-key-not-real
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Apply PostgreSQL migrations
+        env:
+          SQL_HOST: 127.0.0.1
+          SQL_DB_NAME: atoll_desk_ci
+          SQL_ADMIN_USER: postgres
+          SQL_ADMIN_PASSWORD: postgres
+        run: bun run db:migrate
+      - name: Verify encrypted WhatsApp session store
+        env:
+          SQL_HOST: 127.0.0.1
+          SQL_PORT: "5432"
+          SQL_DB_NAME: atoll_desk_ci
+          SQL_USER: postgres
+          SQL_PASSWORD: postgres
+          SQL_SSL: "false"
+          ATOLL_ALLOW_WHATSAPP_SESSION_STORE_TEST: "true"
+        run: bun run db:verify-whatsapp-session-store
+      - name: Type-check
+        run: bun run lint
+      - name: Build frontend
+        run: bun run build
+      - name: Audit npm runtime and build dependency graph
+        run: npm audit --audit-level=moderate
+      - name: Run test suite
+        run: bun run test
+      - name: Build Cloud Run container image
+        run: >-
+          docker build --platform linux/amd64
+          --build-arg VITE_FIREBASE_API_KEY=ci-test-firebase-api-key-not-real
+          --build-arg VITE_FIREBASE_AUTH_DOMAIN=atoll-desk-ci-test-project.firebaseapp.com
+          --build-arg VITE_FIREBASE_PROJECT_ID=atoll-desk-ci-test-project
+          --build-arg VITE_FIREBASE_APP_ID=1:123456789:web:ci-test
+          --build-arg VITE_FIREBASE_MESSAGING_SENDER_ID=123456789
+          --build-arg VITE_GOOGLE_MAPS_API_KEY=ci-test-maps-key-not-real
+          --tag atoll-desk:ci .
+      - name: Smoke-test Cloud Run container
+        run: |
+          set -euo pipefail
+          docker run -d --name atoll-desk-smoke -p 8080:3000 \
+            -e NODE_ENV=production \
+            -e ALLOW_IN_MEMORY_FALLBACK=true \
+            -e FIREBASE_PROJECT_ID=atoll-desk-ci-test-project \
+            atoll-desk:ci
+          trap 'docker rm -f atoll-desk-smoke >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:8080/ >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8080/ >/dev/null
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/api/finance/health)" = "503"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/api/finance/ledger)" = "401"

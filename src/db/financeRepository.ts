@@ -1,5 +1,6 @@
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { getMaldivesTodayIsoDate, getMaldivesTimestamp } from '../utils/businessDate';
+import { validateBankFeedJournalMatch } from '../server/bankReconciliation.ts';
 import { db, withTransientDbRetry } from './index.ts';
 import {
   auditEvents,
@@ -10,6 +11,7 @@ import {
   ledgerAccounts,
   refundCases,
   treasuryAccounts,
+  tenantBookingAttributions,
 } from './schema.ts';
 import type {
   AuditEvent,
@@ -95,6 +97,7 @@ const SEED_ACCOUNTS: LedgerAccount[] = [
   { code: '1020', name: 'Operating Bank Account (EUR)', type: 'Asset', currency: 'EUR' },
   { code: '1030', name: 'Card Gateway Clearing Account', type: 'Asset', currency: 'USD' },
   { code: '1040', name: 'Controlled Digital Wallet Custody (USD/USDC)', type: 'Asset', currency: 'USD' },
+  { code: '1050', name: 'Local Bank Account (MVR)', type: 'Asset', currency: 'MVR' },
   { code: '1200', name: 'Accounts Receivable — Guests & Agencies', type: 'Asset', currency: 'USD' },
   { code: '2010', name: 'Accounts Payable — Resort Suppliers', type: 'Liability', currency: 'USD' },
   { code: '2100', name: 'Refund Liability — Pending Settlement', type: 'Liability', currency: 'USD' },
@@ -271,6 +274,7 @@ const SEED_TREASURY_ACCOUNTS: TreasuryAccount[] = [
     channel: 'Bank Account',
     institution: 'Bank of Maldives Corporate',
     currency: 'USD',
+    ledgerAccountCode: '1010',
     nativeBalance: 154563.96,
     fxRateToUsd: 1.0,
     custodyControl: 'Dual-signature corporate banking token',
@@ -282,6 +286,7 @@ const SEED_TREASURY_ACCOUNTS: TreasuryAccount[] = [
     channel: 'Bank Account',
     institution: 'HSBC Continental Europe',
     currency: 'EUR',
+    ledgerAccountCode: '1020',
     nativeBalance: 28400.0,
     fxRateToUsd: 1.08,
     custodyControl: 'Dual-signature SEPA/SWIFT approval',
@@ -293,6 +298,7 @@ const SEED_TREASURY_ACCOUNTS: TreasuryAccount[] = [
     channel: 'Bank Account',
     institution: 'Bank of Maldives Corporate',
     currency: 'MVR',
+    ledgerAccountCode: '1050',
     nativeBalance: 385500.0,
     fxRateToUsd: 0.06485,
     custodyControl: 'MIRA tax remittance dual approval',
@@ -304,6 +310,7 @@ const SEED_TREASURY_ACCOUNTS: TreasuryAccount[] = [
     channel: 'Card Gateway',
     institution: 'Cybersource / BML Merchant Gateway',
     currency: 'USD',
+    ledgerAccountCode: '1030',
     nativeBalance: 1664.49,
     fxRateToUsd: 1.0,
     custodyControl: '3DS2 verified capture; human refund release',
@@ -315,6 +322,7 @@ const SEED_TREASURY_ACCOUNTS: TreasuryAccount[] = [
     channel: 'Digital Wallet',
     institution: 'Regulated Qualified Custodian (Multi-Sig)',
     currency: 'USDC',
+    ledgerAccountCode: '1040',
     nativeBalance: 30000.0,
     fxRateToUsd: 1.0,
     custodyControl: '2-of-3 human hardware MPC keys; zero AI key access',
@@ -426,6 +434,7 @@ export async function ensureFinanceSeeded(): Promise<void> {
               channel: tr.channel,
               institution: tr.institution,
               currency: tr.currency,
+              ledgerAccountCode: tr.ledgerAccountCode || null,
               nativeBalance: tr.nativeBalance,
               fxRateToUsd: tr.fxRateToUsd,
               custodyControl: tr.custodyControl,
@@ -684,6 +693,7 @@ export async function getFinanceState(): Promise<{
       channel: t.channel as TreasuryAccount['channel'],
       institution: t.institution,
       currency: t.currency as TreasuryAccount['currency'],
+      ledgerAccountCode: t.ledgerAccountCode || undefined,
       nativeBalance: Number(t.nativeBalance),
       fxRateToUsd: Number(t.fxRateToUsd),
       custodyControl: t.custodyControl,
@@ -780,6 +790,19 @@ export async function reverseJournalEntryTx(payload: {
     if (!target) throw new Error('Journal entry not found.');
     if (target.reversedByEntryId) {
       throw new Error(`Journal ${target.id} was already reversed by ${target.reversedByEntryId}.`);
+    }
+    const reconciledBankLines = await tx.select({ id: bankFeedLines.id }).from(bankFeedLines).where(and(
+      eq(bankFeedLines.matchedJournalId, target.id), eq(bankFeedLines.status, 'Reconciled'),
+    ));
+    if (reconciledBankLines.length) {
+      throw new Error('Journal cannot be reversed while reconciled bank statement lines are linked. Use a reviewed correcting journal.');
+    }
+    if (target.bookingRef) {
+      const verifiedAttributions = await tx.select({ id: tenantBookingAttributions.id })
+        .from(tenantBookingAttributions).where(eq(tenantBookingAttributions.bookingRef, target.bookingRef)).limit(1);
+      if (verifiedAttributions.length) {
+        throw new Error('Journal cannot be reversed after a finance-verified partner booking attribution. Use a reviewed correcting journal.');
+      }
     }
 
     const origLines = await tx
@@ -1271,39 +1294,55 @@ export async function reconcileBankFeedLineTx(payload: {
 
   return await withTransientDbRetry(() =>
     db.transaction(async (tx) => {
-    const feedRows = await tx
-      .select()
-      .from(bankFeedLines)
-      .where(eq(bankFeedLines.id, payload.feedId));
-    if (!feedRows[0]) throw new Error('Bank statement line not found.');
+      const [feed] = await tx.select().from(bankFeedLines)
+        .where(eq(bankFeedLines.id, payload.feedId)).for('update');
+      if (!feed) throw new Error('Bank statement line not found.');
 
-    const jrnRows = await tx
-      .select()
-      .from(journalEntries)
-      .where(eq(journalEntries.id, payload.journalId));
-    if (!jrnRows[0]) throw new Error('Matched journal entry not found.');
+      const [journal] = await tx.select().from(journalEntries)
+        .where(eq(journalEntries.id, payload.journalId)).for('update');
+      if (!journal) throw new Error('Matched journal entry not found.');
 
-    await tx
-      .update(bankFeedLines)
-      .set({
-        status: 'Reconciled',
-        matchedJournalId: payload.journalId,
-        updatedAt: new Date(),
-      })
-      .where(eq(bankFeedLines.id, payload.feedId));
+      const [treasury] = await tx.select({
+        ledgerAccountCode: treasuryAccounts.ledgerAccountCode,
+        ledgerAccountType: ledgerAccounts.type,
+      }).from(treasuryAccounts)
+        .leftJoin(ledgerAccounts, eq(treasuryAccounts.ledgerAccountCode, ledgerAccounts.code))
+        .where(eq(treasuryAccounts.id, feed.accountId)).limit(1);
 
-    const audId = await nextAuditId(tx);
-    await tx.insert(auditEvents).values({
-      id: audId,
-      eventTimestamp: nowStamp(),
-      actor: payload.actor,
-      domain: 'Treasury',
-      action: `Reconciled Statement Line ${payload.feedId}`,
-      detail: `Matched against posted ledger journal ${payload.journalId} with $0.00 variance.`,
-    });
+      const lines = await tx.select({ accountCode: journalLines.accountCode,
+        debitUsd: journalLines.debitUsd, creditUsd: journalLines.creditUsd })
+        .from(journalLines).where(eq(journalLines.journalId, journal.id));
+      const previousMatches = await tx.select({
+        amountUsd: bankFeedLines.amountUsd, accountId: bankFeedLines.accountId, direction: bankFeedLines.direction,
+      }).from(bankFeedLines).where(and(
+        eq(bankFeedLines.matchedJournalId, journal.id), eq(bankFeedLines.status, 'Reconciled'),
+      )).for('update');
+      if (previousMatches.some((line) => line.accountId !== feed.accountId || line.direction !== feed.direction)) {
+        throw new Error('BANK_MATCH_ACCOUNT_OR_DIRECTION_MISMATCH');
+      }
+      const previouslyMatchedAmountUsd = previousMatches.reduce((sum, line) => sum + Number(line.amountUsd), 0);
+      const validation = validateBankFeedJournalMatch({
+        feed, treasuryAccount: treasury || {}, journal,
+        journalLines: lines.map((line) => ({ accountCode: line.accountCode, debitUsd: Number(line.debitUsd), creditUsd: Number(line.creditUsd) })),
+        previouslyMatchedAmountUsd,
+      });
+      if (!validation.valid) throw new Error(validation.error || 'BANK_RECONCILIATION_VALIDATION_FAILED');
 
-    return { feedId: payload.feedId, journalId: payload.journalId };
-  })
+      const [updated] = await tx.update(bankFeedLines).set({
+        status: 'Reconciled', matchedJournalId: payload.journalId, updatedAt: new Date(),
+      }).where(and(eq(bankFeedLines.id, payload.feedId), eq(bankFeedLines.status, 'Unmatched'), isNull(bankFeedLines.matchedJournalId)))
+        .returning({ id: bankFeedLines.id });
+      if (!updated) throw new Error('BANK_LINE_ALREADY_RECONCILED');
+
+      const audId = await nextAuditId(tx);
+      await tx.insert(auditEvents).values({
+        id: audId, eventTimestamp: nowStamp(), actor: payload.actor,
+        domain: 'Treasury', action: `Reconciled Statement Line ${payload.feedId}`,
+        detail: `Matched ${formatUsd(Number(feed.amountUsd))} against journal ${payload.journalId}; cumulative matched ${formatUsd(validation.matchedAmountAfterUsd || 0)} / ${formatUsd(validation.journalCashAmountUsd || 0)}.`,
+      });
+      return { feedId: payload.feedId, journalId: payload.journalId,
+        matchedAmountUsd: validation.matchedAmountAfterUsd, journalCashAmountUsd: validation.journalCashAmountUsd };
+    })
   );
 }
 

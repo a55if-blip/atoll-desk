@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { ValidatedForm } from './ValidatedForm';
 import { Plus, RotateCcw, CheckCircle2, ShieldAlert, Lock, X } from 'lucide-react';
 import {
   BookingFinanceLink,
@@ -178,7 +179,7 @@ export function AccountingModule({
                 </button>
               </div>
 
-              <form onSubmit={handleSubmitJournal} className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <ValidatedForm onSubmit={handleSubmitJournal} className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                 <label className="space-y-1">
                   <span className="font-medium text-slate-700">Reference Code</span>
                   <input
@@ -268,7 +269,7 @@ export function AccountingModule({
                     {submittingJournal ? 'Posting...' : 'Post Balanced Journal'}
                   </button>
                 </div>
-              </form>
+              </ValidatedForm>
 
               {jError && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900 flex items-center gap-2">

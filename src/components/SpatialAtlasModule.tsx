@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { ValidatedForm } from './ValidatedForm';
 import { useAuth } from '../context/AuthContext';
 import {
   APIProvider,
@@ -20,7 +21,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { CatalogProperty, GroundingSource, Property } from '../types/atoll';
-import { MaldivesVilla3D } from './MaldivesVilla3D';
+const MaldivesVilla3D = lazy(() => import('./MaldivesVilla3D').then((module) => ({ default: module.MaldivesVilla3D })));
 
 const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 const MALDIVES_CENTER = { lat: 3.2028, lng: 73.2207 };
@@ -392,7 +393,7 @@ export function SpatialAtlasModule({
           {/* Left: Interactive Google Maps Platform Canvas */}
           <section className="xl:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
             <div className="p-5 border-b border-slate-200 space-y-3">
-              <form onSubmit={handleSearchSubmit} className="flex flex-wrap gap-2">
+              <ValidatedForm onSubmit={handleSearchSubmit} className="flex flex-wrap gap-2">
                 <div className="relative flex-1 min-w-[220px]">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
@@ -410,7 +411,7 @@ export function SpatialAtlasModule({
                 >
                   {mapLoading ? 'Locating…' : 'Locate on Map'}
                 </button>
-              </form>
+              </ValidatedForm>
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-slate-500 mr-1">Quick locate:</span>
@@ -492,7 +493,7 @@ export function SpatialAtlasModule({
               </p>
             </div>
 
-            <form onSubmit={handleRunGroundedLookup} className="space-y-3 text-xs">
+            <ValidatedForm onSubmit={handleRunGroundedLookup} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
                 <button
                   type="button"
@@ -525,7 +526,7 @@ export function SpatialAtlasModule({
                 value={groundPrompt}
                 onChange={(e) => setGroundPrompt(e.target.value)}
                 placeholder="Ask about island location, seaplane transfer access, dining, or seasonal resort updates..."
-                className="w-full p-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                className="w-full p-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 resize-none"
               />
 
               <button
@@ -544,7 +545,7 @@ export function SpatialAtlasModule({
                   </span>
                 )}
               </button>
-            </form>
+            </ValidatedForm>
 
             {groundError && (
               <div className="p-3.5 rounded-lg border border-red-200 bg-red-50 text-xs text-red-800 flex items-center gap-2">
@@ -601,10 +602,12 @@ export function SpatialAtlasModule({
           </section>
         </div>
       ) : (
-        <MaldivesVilla3D
-          propertyName={selectedPlace?.name || properties[0]?.name || 'Maldives Overwater Pool Villa'}
-          atollName="Interactive 3D Lagoon & Overwater Suite Architecture"
-        />
+        <Suspense fallback={<div className="min-h-[420px] rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center text-sm text-slate-500">Loading 3D villa model…</div>}>
+          <MaldivesVilla3D
+            propertyName={selectedPlace?.name || properties[0]?.name || 'Maldives Overwater Pool Villa'}
+            atollName="Interactive 3D Lagoon & Overwater Suite Architecture"
+          />
+        </Suspense>
       )}
     </div>
   );

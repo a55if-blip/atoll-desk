@@ -41,6 +41,7 @@ export interface WaWebStatusPayload {
     human_approved_to_send: false;
     raw_contact_persisted: false;
     qr_persisted_to_db: false;
+    openPgpSessionStoreReady: boolean;
   };
 }
 
@@ -311,6 +312,7 @@ export function WhatsAppWebQrPanel({
 
   const selectedChat = chats.find((c) => c.chatKey === selectedChatKey) || null;
   const status = waStatus?.status || 'disconnected';
+  const whatsappConnectionReady = waStatus?.guards.openPgpSessionStoreReady === true;
 
   return (
     <div className="space-y-6">
@@ -340,7 +342,7 @@ export function WhatsAppWebQrPanel({
               <div className="flex items-center gap-2">
                 <QrCode className="w-4 h-4 text-teal-800" />
                 <h2 className="text-base font-semibold text-slate-900">
-                  WhatsApp Web QR Pairing
+                  WhatsApp Connection Security
                 </h2>
               </div>
               <span
@@ -360,13 +362,15 @@ export function WhatsAppWebQrPanel({
                   ? 'Connecting...'
                   : status === 'error'
                   ? 'Needs Retry'
-                  : 'Disconnected'}
+                  : !whatsappConnectionReady
+                    ? 'Security locked'
+                    : 'Disconnected'}
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Scan this live multi-device QR code with WhatsApp on your phone to pull in all your
-              groups (including <span className="font-semibold text-slate-900">MSRA Enquiries</span>)
-              and direct guest chats in read-only sync mode.
+              Live QR pairing is intentionally disabled until WhatsApp session credentials are
+              protected by the required OpenPGP session store. No plaintext credential storage or
+              fallback is permitted.
             </p>
           </div>
 
@@ -420,11 +424,11 @@ export function WhatsAppWebQrPanel({
                 </div>
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-slate-900">
-                    Ready to Scan WhatsApp Web QR
+                    Secure pairing is not enabled
                   </p>
                   <p className="text-xs text-slate-500">
-                    Click the button below to generate a live QR code and link your WhatsApp account
-                    without leaving Atoll Desk.
+                    The OpenPGP-protected session store, key provisioning, and recovery checks must
+                    be completed before a QR code can be generated.
                   </p>
                 </div>
                 {waStatus?.lastError && (
@@ -442,7 +446,7 @@ export function WhatsAppWebQrPanel({
               <>
                 <button
                   type="button"
-                  disabled={busyAction !== null}
+                  disabled={busyAction !== null || !whatsappConnectionReady}
                   onClick={() => handleStartPairing(false)}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-teal-900 text-white text-xs font-medium hover:bg-teal-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
                 >
@@ -452,13 +456,15 @@ export function WhatsAppWebQrPanel({
                       ? 'Generating QR...'
                       : status === 'qr_ready'
                       ? 'Refresh Live QR'
-                      : 'Generate WhatsApp Web QR'}
+                      : whatsappConnectionReady
+                        ? 'Generate WhatsApp Web QR'
+                        : 'Pairing disabled — OpenPGP required'}
                   </span>
                 </button>
                 {status === 'qr_ready' && (
                   <button
                     type="button"
-                    disabled={busyAction !== null}
+                    disabled={busyAction !== null || !whatsappConnectionReady}
                     onClick={() => handleStartPairing(true)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
                   >
@@ -539,27 +545,26 @@ export function WhatsAppWebQrPanel({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
               <div className="rounded-lg border border-slate-200 p-3.5 space-y-1">
                 <p className="text-[11px] font-mono font-semibold text-teal-800">STEP 01</p>
-                <p className="text-xs font-semibold text-slate-900">Generate Live QR</p>
+                <p className="text-xs font-semibold text-slate-900">Complete encrypted storage</p>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Click <span className="font-medium">Generate WhatsApp Web QR</span> on the left to
-                  open a fresh multi-device pairing channel.
+                  Implement and verify the OpenPGP-backed session store, key rotation, and recovery.
+                  QR pairing remains disabled until then.
                 </p>
               </div>
               <div className="rounded-lg border border-slate-200 p-3.5 space-y-1">
                 <p className="text-[11px] font-mono font-semibold text-teal-800">STEP 02</p>
-                <p className="text-xs font-semibold text-slate-900">Scan on Your Phone</p>
+                <p className="text-xs font-semibold text-slate-900">Pairing stays disabled</p>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  In WhatsApp on iPhone/Android go to{' '}
-                  <span className="font-medium">Settings → Linked Devices → Link a Device</span> and
-                  scan the QR.
+                  Do not scan or pair an account until encrypted credential storage and recovery are
+                  implemented and verified.
                 </p>
               </div>
               <div className="rounded-lg border border-slate-200 p-3.5 space-y-1">
                 <p className="text-[11px] font-mono font-semibold text-teal-800">STEP 03</p>
-                <p className="text-xs font-semibold text-slate-900">Browse &amp; Parse Chats</p>
+                <p className="text-xs font-semibold text-slate-900">Resume after security review</p>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Open <span className="font-medium">MSRA Enquiries</span> or any guest thread below
-                  to inspect messages, import masked records, or generate contact cards.
+                  Once the secure connector is enabled, authorized staff can sync selected chats in
+                  read-only mode. Outbound messages remain human-approved.
                 </p>
               </div>
             </div>
@@ -639,7 +644,7 @@ export function WhatsAppWebQrPanel({
                 <p className="text-xs text-slate-500 max-w-xs mx-auto">
                   {status === 'connected'
                     ? 'Click "Sync Groups & Chats" above or wait a few seconds as WhatsApp sends your recent chats and groups.'
-                    : 'Scan the WhatsApp Web QR code above to load all your WhatsApp groups and direct chats.'}
+                    : 'Live WhatsApp sync is unavailable until the OpenPGP-protected session store passes its security checks.'}
                 </p>
               </div>
             ) : (

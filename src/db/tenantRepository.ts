@@ -1,0 +1,34 @@
+import { eq } from 'drizzle-orm';
+import { db, withTransientDbRetry } from './index.ts';
+import { tenantDomains, tenants } from './schema.ts';
+
+export interface TenantDomainResolution {
+  tenantId: string;
+  slug: string;
+  displayName: string;
+  tenantType: string;
+  tenantStatus: string;
+  domainVerifiedAt: Date | null;
+}
+
+/**
+ * The canonical database lookup for a Host-to-tenant mapping.
+ * Authorization decisions belong in tenantPolicy; this repository only
+ * resolves the persisted mapping and deliberately propagates schema failures.
+ */
+export async function findTenantDomainByHostname(hostname: string): Promise<TenantDomainResolution | null> {
+  const rows = await withTransientDbRetry(() => db
+    .select({
+      tenantId: tenants.id,
+      slug: tenants.slug,
+      displayName: tenants.displayName,
+      tenantType: tenants.tenantType,
+      tenantStatus: tenants.status,
+      domainVerifiedAt: tenantDomains.verifiedAt,
+    })
+    .from(tenantDomains)
+    .innerJoin(tenants, eq(tenantDomains.tenantId, tenants.id))
+    .where(eq(tenantDomains.hostname, hostname))
+    .limit(1));
+  return rows[0] ?? null;
+}

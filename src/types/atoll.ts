@@ -10,7 +10,9 @@ export type ModuleId =
   | 'ai_desk'
   | 'workforce'
   | 'accounting'
-  | 'treasury';
+  | 'treasury'
+  | 'partner_platform'
+  | 'readiness';
 
 export type PropertyKind = 'resort' | 'hotel' | 'guesthouse';
 export type TransferType = 'Seaplane' | 'Speedboat' | 'Domestic + Speedboat';
@@ -246,6 +248,7 @@ export interface TreasuryAccount {
   channel: 'Bank Account' | 'Card Gateway' | 'Digital Wallet' | 'Custody Settlement';
   institution: string;
   currency: 'USD' | 'EUR' | 'GBP' | 'MVR' | 'USDC';
+  ledgerAccountCode?: string;
   nativeBalance: number;
   fxRateToUsd: number;
   custodyControl: string;

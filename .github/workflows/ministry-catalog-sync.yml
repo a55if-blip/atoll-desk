@@ -1,0 +1,28 @@
+name: Daily Ministry of Tourism catalogue refresh
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Trigger protected Atoll Desk catalogue sync
+        env:
+          ATOLL_DESK_API_URL: ${{ secrets.ATOLL_DESK_API_URL }}
+          CATALOG_SYNC_SECRET: ${{ secrets.CATALOG_SYNC_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$ATOLL_DESK_API_URL"
+          test -n "$CATALOG_SYNC_SECRET"
+          curl --max-time 600 --fail-with-body --silent --show-error \
+            --request POST \
+            --header "Authorization: Bearer $CATALOG_SYNC_SECRET" \
+            --header "Content-Type: application/json" \
+            "$ATOLL_DESK_API_URL/api/internal/catalog/ministry-sync"

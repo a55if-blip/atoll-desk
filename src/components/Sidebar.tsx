@@ -13,11 +13,15 @@ import {
   BookOpenCheck,
   Landmark,
   FileText,
+  Network,
+  ShieldCheck,
 } from 'lucide-react';
 import { ModuleId } from '../types/atoll';
 
 interface SidebarProps {
   activeModule: ModuleId;
+  partnerOnly?: boolean;
+  platformAdmin?: boolean;
   onSelectModule: (id: ModuleId) => void;
   counts: {
     blockedRates: number;
@@ -37,6 +41,8 @@ const NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: 'overview', label: 'Overview & Rollout', section: 'Control Plane', icon: LayoutDashboard },
+  { id: 'partner_platform', label: 'Partners & Platform', section: 'Control Plane', icon: Network },
+  { id: 'readiness', label: 'Release Readiness', section: 'Control Plane', icon: ShieldCheck },
   { id: 'resorts', label: 'Resorts & Rates', section: 'Commercial Core', icon: Building2 },
   { id: 'media_studio', label: 'Property Gallery & Studio', section: 'Commercial Core', icon: Images },
   { id: 'spatial_atlas', label: 'Atoll Map & 3D Villa', section: 'Commercial Core', icon: Compass },
@@ -52,6 +58,8 @@ const NAV_ITEMS: {
 
 export function Sidebar({
   activeModule,
+  partnerOnly = false,
+  platformAdmin = false,
   onSelectModule,
   counts,
   onOpenAudit,
@@ -78,8 +86,8 @@ export function Sidebar({
         </div>
 
         <nav className="p-4 space-y-6" aria-label="Primary modules">
-          {sections.map((section) => {
-            const items = NAV_ITEMS.filter((i) => i.section === section);
+          {sections.filter((section) => !partnerOnly || section === 'Control Plane').map((section) => {
+            const items = NAV_ITEMS.filter((i) => i.section === section && (!partnerOnly || i.id === 'partner_platform') && (i.id !== 'readiness' || platformAdmin) && (i.id !== 'partner_platform' || partnerOnly || platformAdmin));
             return (
               <div key={section}>
                 <p className="px-3 mb-2 text-xs font-medium text-slate-400">
@@ -129,7 +137,7 @@ export function Sidebar({
       </div>
 
       <div className="p-4 border-t border-slate-200 space-y-3">
-        <button
+        {!partnerOnly && <button
           type="button"
           onClick={onOpenAudit}
           className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors border border-slate-200"
@@ -141,7 +149,7 @@ export function Sidebar({
           <span className="font-mono tabular-nums text-slate-500">
             {counts.auditCount}
           </span>
-        </button>
+        </button>}
 
         <div className="px-3 text-xs text-slate-500 space-y-0.5">
           <p className="font-medium text-slate-700">Malé Operations Desk</p>

@@ -13,13 +13,14 @@ test("frontend bundle embeds the build-time Maps key and not the retired key", (
     "VITE_GOOGLE_MAPS_API_KEY must be set for this verification",
   );
   assert.ok(retired, "RETIRED_MAPS_KEY must be set for this verification");
-  const keyPattern = /AIza[0-9A-Za-z_-]{20,}/g;
-  const found = new Set<string>();
+  let expectedFound = false;
+  let retiredFound = false;
   for (const file of readdirSync(distDir)) {
     if (!file.endsWith(".js")) continue;
     const source = readFileSync(join(distDir, file), "utf8");
-    for (const match of source.matchAll(keyPattern)) found.add(match[0]);
+    expectedFound ||= source.includes(expected);
+    retiredFound ||= source.includes(retired);
   }
-  assert.ok(found.has(expected), "build-time Maps key not found in bundle");
-  assert.ok(!found.has(retired), "retired Maps key still embedded in bundle");
+  assert.ok(expectedFound, "build-time Maps key not found in bundle");
+  assert.ok(!retiredFound, "retired Maps key still embedded in bundle");
 });

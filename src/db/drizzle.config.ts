@@ -7,6 +7,10 @@ const sqlHost = process.env.SQL_HOST;
 const sqlDbName = process.env.SQL_DB_NAME;
 const user = process.env.SQL_ADMIN_USER;
 const password = process.env.SQL_ADMIN_PASSWORD;
+const parsedPort = Number(process.env.SQL_PORT || 5432);
+const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+  ? parsedPort
+  : 5432;
 
 if (!sqlHost) {
   throw new Error('SQL_HOST must be set in environment variables.');
@@ -28,6 +32,7 @@ export default defineConfig({
   schemaFilter: ['public'],
   dbCredentials: {
     host: sqlHost,
+    port,
     user,
     password,
     database: sqlDbName,

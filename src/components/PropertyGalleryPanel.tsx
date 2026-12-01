@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { ValidatedForm } from './ValidatedForm';
 import {
   Upload,
   Link2,
@@ -393,7 +394,7 @@ export function PropertyGalleryPanel({
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSavePhoto} className="space-y-3 text-xs">
+            <ValidatedForm onSubmit={handleSavePhoto} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 rounded-lg">
                 <button
                   type="button"
@@ -512,7 +513,7 @@ export function PropertyGalleryPanel({
                   {busy ? 'Saving…' : 'Save to Property Gallery'}
                 </button>
               </div>
-            </form>
+            </ValidatedForm>
           )}
         </div>
       )}

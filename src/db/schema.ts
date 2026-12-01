@@ -1,4 +1,4 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
   doublePrecision,
@@ -6,6 +6,7 @@ import {
   index,
   pgTable,
   serial,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -250,12 +251,15 @@ export const treasuryAccounts = pgTable('treasury_accounts', {
   channel: text('channel').notNull(),
   institution: text('institution').notNull(),
   currency: text('currency').notNull(),
+  ledgerAccountCode: text('ledger_account_code').references(() => ledgerAccounts.code),
   nativeBalance: doublePrecision('native_balance').notNull(),
   fxRateToUsd: doublePrecision('fx_rate_to_usd').notNull(),
   custodyControl: text('custody_control').notNull(),
   humanSignoffRequired: boolean('human_signoff_required').default(true).notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+}, (table) => ({
+  ledgerAccountIdx: index('treasury_accounts_ledger_account_code_idx').on(table.ledgerAccountCode),
+}));
 
 export const bankFeedLines = pgTable('bank_feed_lines', {
   id: text('id').primaryKey(),
@@ -501,3 +505,250 @@ export const ciApprovalRecordsRelations = relations(ciApprovalRecords, ({ one })
 }));
 
 
+
+export const whatsappSessionStore = pgTable('whatsapp_session_store', {
+  id: text('id').primaryKey(),
+  encryptedPayload: text('encrypted_payload').notNull(),
+  keyFingerprint: text('key_fingerprint').notNull(),
+  formatVersion: smallint('format_version').default(1).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Partner-first tenancy foundation. Existing operational tables are not yet
+// tenant-scoped; route access must remain disabled until the backfill/gating phase.
+export const tenants = pgTable('tenants', {
+  id: text('id').primaryKey(),
+  slug: text('slug').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  tenantType: text('tenant_type').notNull(),
+  status: text('status').notNull().default('active'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const tenantDomains = pgTable('tenant_domains', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  hostname: text('hostname').notNull().unique(),
+  domainType: text('domain_type').notNull(),
+  isPrimary: boolean('is_primary').default(false).notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  verificationTokenHash: text('verification_token_hash'),
+  verificationRequestedAt: timestamp('verification_requested_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ tenantIdx: index('tenant_domains_tenant_idx').on(table.tenantId) }));
+
+export const tenantMemberships = pgTable('tenant_memberships', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  email: text('email').notNull(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  role: text('role').notNull(),
+  status: text('status').notNull().default('active'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  tenantEmailUniq: uniqueIndex('tenant_memberships_tenant_email_uniq').on(table.tenantId, table.email),
+  userIdx: index('tenant_memberships_user_idx').on(table.userId),
+}));
+
+export const tenantPropertyEntitlements = pgTable('tenant_property_entitlements', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  propertyId: text('property_id').references(() => commercialProperties.id, { onDelete: 'cascade' }).notNull(),
+  status: text('status').notNull().default('active'),
+  approvedByEmail: text('approved_by_email').notNull(),
+  approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  tenantPropertyUniq: uniqueIndex('tenant_property_entitlements_uniq').on(table.tenantId, table.propertyId),
+}));
+
+export const tenantCommissionTerms = pgTable('tenant_commission_terms', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  partnerSharePct: doublePrecision('partner_share_pct').notNull(),
+  platformSharePct: doublePrecision('platform_share_pct').notNull(),
+  effectiveFrom: timestamp('effective_from', { withTimezone: true }).notNull(),
+  effectiveTo: timestamp('effective_to', { withTimezone: true }),
+  contractReference: text('contract_reference').notNull(),
+  approvedByEmail: text('approved_by_email').notNull(),
+  approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  tenantEffectiveIdx: index('tenant_commission_terms_effective_idx').on(table.tenantId, table.effectiveFrom),
+}));
+
+export const tenantAuditLog = pgTable('tenant_audit_log', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'set null' }),
+  actorEmail: text('actor_email').notNull(),
+  action: text('action').notNull(),
+  targetType: text('target_type').notNull(),
+  targetId: text('target_id').notNull(),
+  detailsJson: text('details_json').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  tenantCreatedIdx: index('tenant_audit_log_tenant_created_idx').on(table.tenantId, table.createdAt),
+}));
+
+
+export const tenantContacts = pgTable('tenant_contacts', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  channel: text('channel').notNull(),
+  identifier: text('identifier').notNull(),
+  isPrimary: boolean('is_primary').default(false).notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  channelIdentifierUniq: uniqueIndex('tenant_contacts_channel_identifier_uniq').on(table.channel, table.identifier),
+  tenantIdx: index('tenant_contacts_tenant_idx').on(table.tenantId),
+}));
+
+
+export const tenantSubdomains = pgTable('tenant_subdomains', {
+  id: text('id').primaryKey(),
+  hostname: text('hostname').notNull().unique(),
+  propertyId: text('property_id').references(() => commercialProperties.id, { onDelete: 'set null' }),
+  status: text('status').notNull().default('available'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ statusIdx: index('tenant_subdomains_status_idx').on(table.status), propertyUniq: uniqueIndex('tenant_subdomains_property_uniq').on(table.propertyId).where(sql`${table.propertyId} IS NOT NULL`) }));
+
+export const tenantSubdomainAllocations = pgTable('tenant_subdomain_allocations', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  subdomainId: text('subdomain_id').references(() => tenantSubdomains.id, { onDelete: 'cascade' }).notNull(),
+  status: text('status').notNull().default('active'),
+  approvedByEmail: text('approved_by_email').notNull(),
+  approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  releaseBasisJson: text('release_basis_json').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  tenantStatusIdx: index('tenant_subdomain_alloc_tenant_status_idx').on(table.tenantId, table.status),
+  subdomainIdx: index('tenant_subdomain_alloc_subdomain_idx').on(table.subdomainId),
+  oneActiveAllocation: uniqueIndex('tenant_subdomain_allocations_one_active_idx').on(table.subdomainId).where(sql`${table.status} = 'active'`),
+}));
+
+export const tenantSubdomainRequests = pgTable('tenant_subdomain_requests', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  requestedCount: integer('requested_count').notNull(),
+  businessReason: text('business_reason').notNull(),
+  status: text('status').notNull().default('pending'),
+  reviewedByEmail: text('reviewed_by_email'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  decisionNote: text('decision_note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ tenantStatusIdx: index('tenant_subdomain_requests_tenant_status_idx').on(table.tenantId, table.status) }));
+
+export const tenantPerformanceSnapshots = pgTable('tenant_performance_snapshots', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  periodStart: timestamp('period_start', { withTimezone: true }).notNull(),
+  periodEnd: timestamp('period_end', { withTimezone: true }).notNull(),
+  dataStatus: text('data_status').notNull(),
+  leadCount: integer('lead_count'),
+  qualifiedLeadCount: integer('qualified_lead_count'),
+  bookingCount: integer('booking_count'),
+  bookingProfitMarginUsd: doublePrecision('booking_profit_margin_usd'),
+  partnerShareUsd: doublePrecision('partner_share_usd'),
+  responseSlaPct: doublePrecision('response_sla_pct'),
+  sourceReference: text('source_reference'),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ tenantPeriodIdx: index('tenant_performance_tenant_period_idx').on(table.tenantId, table.periodStart) }));
+
+export const tenantGrowthPolicies = pgTable('tenant_growth_policies', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  policyVersion: integer('policy_version').notNull(),
+  criteriaJson: text('criteria_json').notNull(),
+  additionalDomainsPerReview: integer('additional_domains_per_review').notNull().default(1),
+  requiresPlatformApproval: boolean('requires_platform_approval').notNull().default(true),
+  active: boolean('active').notNull().default(true),
+  approvedByEmail: text('approved_by_email').notNull(),
+  approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ tenantPolicyIdx: index('tenant_growth_policy_tenant_idx').on(table.tenantId, table.active) }));
+
+
+export const tenantProviderEvents = pgTable('tenant_provider_events', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  provider: text('provider').notNull(),
+  providerEventId: text('provider_event_id').notNull(),
+  eventType: text('event_type').notNull(),
+  chatId: text('chat_id').notNull(),
+  whatsappAccountId: text('whatsapp_account_id'),
+  providerOccurredAt: timestamp('provider_occurred_at', { withTimezone: true }),
+  receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+  payloadHash: text('payload_hash').notNull(),
+  status: text('status').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  providerEventUniq: uniqueIndex('tenant_provider_events_provider_event_uniq').on(table.provider, table.providerEventId),
+  tenantReceivedIdx: index('tenant_provider_events_tenant_received_idx').on(table.tenantId, table.receivedAt),
+}));
+
+export const tenantLeads = pgTable('tenant_leads', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  source: text('source').notNull(),
+  dedupeKey: text('dedupe_key').notNull(),
+  contactHash: text('contact_hash').notNull(),
+  contactCiphertext: text('contact_ciphertext'),
+  contactNonce: text('contact_nonce'),
+  contactAuthTag: text('contact_auth_tag'),
+  contactKeyId: text('contact_key_id'),
+  maskedPhone: text('masked_phone'),
+  maskedEmail: text('masked_email'),
+  country: text('country'),
+  sourceEventId: text('source_event_id').references(() => tenantProviderEvents.id, { onDelete: 'set null' }),
+  providerReceivedAt: timestamp('provider_received_at', { withTimezone: true }),
+  resortCode: text('resort_code').notNull(),
+  resortName: text('resort_name').notNull(),
+  villaType: text('villa_type').notNull(),
+  checkIn: text('check_in').notNull(),
+  checkOut: text('check_out').notNull(),
+  missingFieldsJson: text('missing_fields_json').notNull(),
+  qualified: boolean('qualified').notNull().default(false),
+  receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+  firstRespondedAt: timestamp('first_responded_at', { withTimezone: true }),
+  responseActorEmail: text('response_actor_email'),
+  bookingStatus: text('booking_status').notNull().default('unconfirmed'),
+  bookingReference: text('booking_reference'),
+  bookingProfitMarginUsd: doublePrecision('booking_profit_margin_usd'),
+  verifiedBookingAt: timestamp('verified_booking_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  tenantDedupeUniq: uniqueIndex('tenant_leads_tenant_dedupe_uniq').on(table.tenantId, table.dedupeKey),
+  tenantReceivedIdx: index('tenant_leads_tenant_received_idx').on(table.tenantId, table.receivedAt),
+  tenantStatusIdx: index('tenant_leads_tenant_status_idx').on(table.tenantId, table.bookingStatus),
+}));
+
+
+// Immutable attribution snapshot for a fully reconciled partner booking.
+export const tenantBookingAttributions = pgTable('tenant_booking_attributions', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  leadId: text('lead_id').references(() => tenantLeads.id, { onDelete: 'cascade' }).notNull(),
+  bookingRef: text('booking_ref').references(() => bookingFinanceLinks.bookingRef).notNull().unique(),
+  guestInvoiceUsd: doublePrecision('guest_invoice_usd').notNull(),
+  supplierPayableUsd: doublePrecision('supplier_payable_usd').notNull(),
+  profitMarginUsd: doublePrecision('profit_margin_usd').notNull(),
+  partnerSharePct: doublePrecision('partner_share_pct').notNull(),
+  platformSharePct: doublePrecision('platform_share_pct').notNull(),
+  partnerShareUsd: doublePrecision('partner_share_usd').notNull(),
+  platformShareUsd: doublePrecision('platform_share_usd').notNull(),
+  verificationBasis: text('verification_basis').notNull(),
+  verifiedByEmail: text('verified_by_email').notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  tenantVerifiedIdx: index('tenant_booking_attributions_tenant_verified_idx').on(table.tenantId, table.verifiedAt),
+  leadUnique: uniqueIndex('tenant_booking_attributions_lead_uniq').on(table.leadId),
+}));

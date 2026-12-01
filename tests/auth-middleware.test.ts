@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { requireAnyRole } from "../src/middleware/auth.ts";
+process.env.FIREBASE_PROJECT_ID ||= "atoll-desk-test-project";
+const { requireAnyRole } = await import("../src/middleware/auth.ts");
 
 type User = Record<string, unknown>;
 

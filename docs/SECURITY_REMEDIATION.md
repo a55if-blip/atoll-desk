@@ -2,6 +2,13 @@
 
 ## Required Cloud Run environment configuration
 
+Firebase authentication must use the actual deployed Firebase project, not the repository placeholder:
+
+- Set server-side `FIREBASE_PROJECT_ID` to the verified Firebase project ID. The Admin SDK uses this value for token verification.
+- `FIREBASE_AUDIENCE` is optional and defaults to `FIREBASE_PROJECT_ID`; set it only when the accepted token audience is intentionally different.
+- At frontend build time, provide `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, and `VITE_FIREBASE_MESSAGING_SENDER_ID`. `VITE_FIREBASE_STORAGE_BUCKET` and `VITE_FIREBASE_MEASUREMENT_ID` are optional.
+- The `VITE_FIREBASE_*` values are browser configuration, not server credentials. Do not put service-account private keys or other secrets in `VITE_` variables.
+
 Set explicit `CLOUD_SQL_PROJECT_ID`, `CLOUD_SQL_REGION`, and `CLOUD_SQL_INSTANCE` (or a reviewed `DATABASE_URL`). Production refuses to start if no explicit PostgreSQL target is configured. Do not rely on code defaults.
 
 Configure role allowlists with verified Google account emails:
@@ -24,6 +31,27 @@ Values are comma-separated email addresses. The account must have a verified ema
 - Finance approver identity is derived from the verified account, not a caller-supplied `approvedBy` field.
 - Production requires an explicit PostgreSQL target; implicit project/region fallback removed.
 - Business dates and finance/WhatsApp timestamps use the Maldives business timezone (`Indian/Maldives` by default).
+
+## Additional encryption gate
+
+The previous Baileys multi-file plaintext credential store has been removed from
+the live manager. WhatsApp credentials and Signal keys now use a single
+OpenPGP-encrypted payload in the PostgreSQL whatsapp_session_store table.
+Encryption, tamper rejection, key rotation, missing-key failure, and session
+clear behavior are covered by automated tests.
+
+The connection gate requires a configured PostgreSQL target plus the active
+OpenPGP public key, private-keyring JSON array, and private-key passphrase. The
+private keyring retains previous keys during rotation; the application
+re-encrypts the stored payload with the active public key on load. If encrypted
+persistence fails, the socket is closed and reconnect is suppressed. There is
+no plaintext fallback or environment-variable bypass.
+
+The UI continues to label pairing as security-locked and disables QR pairing
+until migration 0004 and the three key settings are provisioned in Secret
+Manager. The production WhatsApp manager must run as a single instance to
+prevent duplicate sessions. Live QR pairing, sync, and messages are not
+claimed as available.
 
 ## Deployment follow-up required
 

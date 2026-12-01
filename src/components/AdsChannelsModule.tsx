@@ -1,4 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { ValidatedForm } from './ValidatedForm';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '../lib/firebase';
 import {
   Plus,
   ShieldCheck,
@@ -23,6 +26,7 @@ import {
   ResortAdCampaign,
   SalesPlaybookPattern,
 } from '../types/atoll';
+import { ADS_DAILY_BUDGET_CAP_USD, ADS_ALLOWED_BIDDING_STRATEGY } from '../server/adsPolicy';
 import {
   COUNTRY_SEND_WINDOWS,
   buildGuestQuotationDraft,
@@ -129,19 +133,73 @@ export function AdsChannelsModule({
       setSubTab(initialSubTab);
       onClearInitialSubTab?.();
     }
+
   }, [initialSubTab, onClearInitialSubTab]);
+
+  useEffect(() => {
+    if (subTab !== 'ads') return;
+    let active = true;
+    let loadedUid = '';
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        setGoogleAdsReport({ status: 'sign_in_required', campaigns: [] });
+        setYandexAdsReport({ status: 'sign_in_required', campaigns: [] });
+        setProviderReportsLoading(false);
+        return;
+      }
+      if (loadedUid === user.uid) return;
+      loadedUid = user.uid;
+      setProviderReportsLoading(true);
+      void user.getIdToken().then(async (token) => {
+        const loadReport = async (path: string) => {
+          try {
+            const response = await fetch(path, {
+              method: 'GET',
+              cache: 'no-store',
+              headers: { Authorization: 'Bearer ' + token },
+            });
+            const payload = await response.json().catch(() => ({}));
+            return response.status === 202
+              ? { ...payload, status: 'pending' }
+              : response.ok ? payload : { ...payload, status: payload.status || 'unavailable' };
+          } catch {
+            return { status: 'unavailable', campaigns: [] };
+          }
+        };
+        const [google, yandex] = await Promise.all([
+          loadReport('/api/platform/ads/google/campaigns'),
+          loadReport('/api/platform/ads/yandex/campaigns'),
+        ]);
+        if (active && auth.currentUser?.uid === user.uid) {
+          setGoogleAdsReport(google);
+          setYandexAdsReport(yandex);
+        }
+      }).catch(() => {
+        if (active && auth.currentUser?.uid === user.uid) {
+          setGoogleAdsReport({ status: 'unavailable', campaigns: [] });
+          setYandexAdsReport({ status: 'unavailable', campaigns: [] });
+        }
+      }).finally(() => {
+        if (active && auth.currentUser?.uid === user.uid) setProviderReportsLoading(false);
+      });
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [subTab]);
 
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>(
     campaigns[0]?.id || ''
   );
   const [customGreeting, setCustomGreeting] = useState<string>('');
   const [targetMarketCountry, setTargetMarketCountry] = useState<string>('United Kingdom');
-  const [adsEnabled, setAdsEnabled] = useState<boolean>(false);
+  const adsEnabled = false; // Platform safety lock: no local UI control may enable live spend.
   const [adsLockNotice, setAdsLockNotice] = useState<string | null>(null);
+  const [googleAdsReport, setGoogleAdsReport] = useState<any>(null);
+  const [yandexAdsReport, setYandexAdsReport] = useState<any>(null);
+  const [providerReportsLoading, setProviderReportsLoading] = useState(false);
 
   // Add Resort Campaign Form
   const [showAddCampaign, setShowAddCampaign] = useState(false);
-  const [newCampPropId, setNewCampPropId] = useState(properties[0].id);
+  const [newCampPropId, setNewCampPropId] = useState(properties[0]?.id || '');
   const [newCampMarkets, setNewCampMarkets] = useState(
     'United Kingdom (London), Germany (Munich), UAE (Dubai)'
   );
@@ -344,27 +402,16 @@ export function AdsChannelsModule({
 
         {subTab === 'ads' && (
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setAdsEnabled((v) => !v);
-                setAdsLockNotice(null);
-              }}
-              className={`px-3.5 py-2 rounded-lg border text-xs font-mono font-medium transition-colors whitespace-nowrap shrink-0 ${
-                adsEnabled
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                  : 'border-amber-300 bg-amber-50 text-amber-900'
-              }`}
-            >
-              ads_enabled = {adsEnabled ? 'true (Unlocked)' : 'false (PAUSED Lock)'}
-            </button>
+            <span aria-disabled="true" title="Live spend can only be unlocked by a separately approved server-side release" className="px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-mono font-medium whitespace-nowrap shrink-0">
+              ads_enabled = false (PAUSED Lock)
+            </span>
             <button
               type="button"
               onClick={() => setShowAddCampaign((v) => !v)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-900 text-white text-xs font-medium hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
-              <span>Generate Resort Campaign</span>
+              <span>Generate Draft Campaign</span>
             </button>
           </div>
         )}
@@ -386,6 +433,54 @@ export function AdsChannelsModule({
       {/* TAB 1: GOOGLE ADS RESORT-NAME INTENT */}
       {subTab === 'ads' && (
         <div className="space-y-6">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-1">
+            <p className="font-semibold">Strict advertising policy · provider changes locked</p>
+            <p>Maximum budget: ${ADS_DAILY_BUDGET_CAP_USD} USD per property per day. This is a ceiling, not a spend target; unused budget stays unused.</p>
+            <p>Only automated bidding optimization ({ADS_ALLOWED_BIDDING_STRATEGY.replaceAll('_', ' ')}) is permitted. Google/Yandex auto-apply, budget edits, keyword or targeting changes, ad/asset edits, campaign creation and status changes require your explicit approval.</p>
+            <p>Provider integrations are currently read-only. This policy display is not proof of a provider-side hard daily spend stop; that requires a separately approved and verified control integration.</p>
+            <p>Local campaign/KPI cards are sample previews; provider panels fetch read-only reports only when credentials are configured.</p>
+          </div>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {[
+              { title: 'Google Ads', report: googleAdsReport },
+              { title: 'Yandex Direct', report: yandexAdsReport },
+            ].map(({ title, report }) => {
+              const rows = Array.isArray(report?.campaigns) ? report.campaigns : [];
+              const impressions = rows.reduce((sum: number, row: any) => sum + Number(row.impressions || 0), 0);
+              const clicks = rows.reduce((sum: number, row: any) => sum + Number(row.clicks || 0), 0);
+              const cost = rows.reduce((sum: number, row: any) => sum + Number(row.cost || 0), 0);
+              const conversionsKnown = rows.length > 0 && rows.every((row: any) => row.conversions !== null && row.conversions !== undefined);
+              const conversions = conversionsKnown ? rows.reduce((sum: number, row: any) => sum + Number(row.conversions || 0), 0) : null;
+              const conversionValueKnown = rows.length > 0 && rows.every((row: any) => row.conversionValue !== null && row.conversionValue !== undefined);
+              const conversionValue = conversionValueKnown ? rows.reduce((sum: number, row: any) => sum + Number(row.conversionValue || 0), 0) : null;
+              const status = providerReportsLoading ? 'Loading read-only report…'
+                : report?.status === 'not_configured' ? 'Credentials not configured'
+                : report?.status === 'auth_failed' ? 'Provider authorization failed'
+                : report?.status === 'pending' ? 'Report queued by provider'
+                : report?.status === 'sign_in_required' ? 'Platform owner sign-in required'
+                : report?.status === 'unavailable' ? 'Provider unavailable'
+                : rows.length ? 'Connected · read-only' : 'No campaign rows returned';
+              const currency = report?.currencyCode;
+              const costLabel = currency && /^[A-Z]{3}$/.test(currency)
+                ? new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cost)
+                : cost.toFixed(2) + ' account currency';
+              return <div key={title} className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-slate-900">{title} · provider report</h3><span className="rounded-full border border-slate-200 px-2 py-1 text-[10px] font-semibold text-slate-600">READ ONLY</span></div>
+                <p className="mt-1 text-xs text-slate-500">{status}</p>
+                {rows.length > 0 && <>
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div><p className="text-[10px] text-slate-500">Impressions</p><p className="text-sm font-semibold">{impressions.toLocaleString()}</p></div>
+                    <div><p className="text-[10px] text-slate-500">Clicks</p><p className="text-sm font-semibold">{clicks.toLocaleString()}</p></div>
+                    <div><p className="text-[10px] text-slate-500">Spend</p><p className="text-sm font-semibold">{costLabel}</p></div>
+                    <div><p className="text-[10px] text-slate-500">Conversions</p><p className="text-sm font-semibold">{conversions === null ? 'Not reported' : conversions.toLocaleString()}</p></div>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-600">Conversion value: {conversionValue === null ? 'Not reported' : currency && /^[A-Z]{3}$/.test(currency) ? new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(conversionValue) : conversionValue.toFixed(2) + ' account currency'}</p>
+                  <div className="mt-3 space-y-1">{rows.slice(0, 4).map((row: any) => <div key={row.campaignId} className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-xs"><span className="min-w-0 truncate">{row.campaignName}</span><span className="shrink-0 text-slate-500">{Number(row.clicks || 0).toLocaleString()} clicks</span></div>)}</div>
+                  <p className="mt-2 text-[10px] text-slate-400">Fetched {report.fetchedAt ? new Date(report.fetchedAt).toLocaleString() : 'just now'}</p>
+                </>}
+              </div>;
+            })}
+          </div>
           {/* 4-column Funnel KPIs */}
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
@@ -447,7 +542,7 @@ export function AdsChannelsModule({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <form onSubmit={handleAddCampaign} className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <ValidatedForm onSubmit={handleAddCampaign} className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                 <label className="space-y-1">
                   <span className="font-medium text-slate-700">Select Resort</span>
                   <select
@@ -479,7 +574,7 @@ export function AdsChannelsModule({
                     Create Draft Campaign
                   </button>
                 </div>
-              </form>
+              </ValidatedForm>
             </section>
           )}
 

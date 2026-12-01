@@ -2,11 +2,9 @@ import type { NextFunction, Request, Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
-import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+import { resolveFirebaseAudience } from '../lib/firebase-config.ts';
 
-const configuredAudience = (process.env.FIREBASE_AUDIENCE || firebaseConfig.projectId).trim();
-// Fail closed when config still contains the repo placeholder.
-const EXPECTED_AUDIENCE = configuredAudience === 'SET_IN_DEPLOYMENT_ENV' ? '' : configuredAudience;
+const EXPECTED_AUDIENCE = resolveFirebaseAudience(process.env);
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
@@ -26,7 +24,7 @@ export const requireAuth = async (
 ) => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Sign in with Google to save or generate media.' });
+    return res.status(401).json({ error: 'Sign in with your Atoll Desk account to continue.' });
   }
 
   const token = authHeader.split('Bearer ')[1];

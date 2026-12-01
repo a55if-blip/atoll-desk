@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ValidatedForm } from './ValidatedForm';
 import {
   Wand2,
   Film,
@@ -492,7 +493,7 @@ export function MediaStudioModule({
                 </p>
               </div>
 
-              <form onSubmit={handleGenerateImage} className="space-y-4 text-xs">
+              <ValidatedForm onSubmit={handleGenerateImage} className="space-y-4 text-xs">
                 {/* Optional Source Photo for Editing */}
                 <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -545,7 +546,7 @@ export function MediaStudioModule({
                     value={imagePrompt}
                     onChange={(e) => setImagePrompt(e.target.value)}
                     placeholder="Describe the villa angle, lagoon lighting, architectural finish, or edit instruction..."
-                    className="w-full p-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                    className="w-full p-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 resize-none"
                   />
                 </label>
 
@@ -641,7 +642,7 @@ export function MediaStudioModule({
                     </span>
                   </button>
                 </div>
-              </form>
+              </ValidatedForm>
 
               {imageError && (
                 <div className="p-3.5 rounded-lg border border-red-200 bg-red-50 text-xs text-red-800 flex items-center gap-2">
@@ -694,7 +695,7 @@ export function MediaStudioModule({
                 </p>
               </div>
 
-              <form onSubmit={handleGenerateVideo} className="space-y-4 text-xs">
+              <ValidatedForm onSubmit={handleGenerateVideo} className="space-y-4 text-xs">
                 {/* Starting Frame Photo (Optional) */}
                 <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -745,7 +746,7 @@ export function MediaStudioModule({
                     value={videoPrompt}
                     onChange={(e) => setVideoPrompt(e.target.value)}
                     placeholder="Describe camera movement, ocean motion, and lighting mood..."
-                    className="w-full p-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                    className="w-full p-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 resize-none"
                   />
                 </label>
 
@@ -804,7 +805,7 @@ export function MediaStudioModule({
                     Rendering 720p MP4 clip for {selectedName} — this typically takes 20–60 seconds.
                   </p>
                 )}
-              </form>
+              </ValidatedForm>
 
               {videoError && (
                 <div className="p-3.5 rounded-lg border border-red-200 bg-red-50 text-xs text-red-800 flex items-center gap-2">

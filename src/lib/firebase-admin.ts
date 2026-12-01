@@ -1,10 +1,10 @@
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+import { resolveFirebaseProjectId } from './firebase-config.ts';
 
 if (!getApps().length) {
   initializeApp({
-    projectId: firebaseConfig.projectId,
+    projectId: resolveFirebaseProjectId(process.env),
   });
 }
 

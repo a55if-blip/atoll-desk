@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ValidatedForm } from './ValidatedForm';
 import { ShieldAlert, CheckCircle2, Ban, Clock, HelpCircle } from 'lucide-react';
 import { AvailabilityRecord, AvailabilityState, Property } from '../types/atoll';
 import { AVAILABILITY_DATES } from '../data/seedData';
@@ -264,7 +265,7 @@ export function AvailabilityModule({
                 </p>
               </div>
 
-              <form onSubmit={handleSave} className="space-y-3.5 pt-3 border-t border-slate-200 text-xs">
+              <ValidatedForm onSubmit={handleSave} className="space-y-3.5 pt-3 border-t border-slate-200 text-xs">
                 <label className="block space-y-1">
                   <span className="font-medium text-slate-700">Record Authorized State</span>
                   <select
@@ -321,7 +322,7 @@ export function AvailabilityModule({
                 >
                   Save Availability Evidence
                 </button>
-              </form>
+              </ValidatedForm>
             </>
           ) : (
             <p className="text-sm text-slate-500">Select a cell to inspect availability evidence.</p>

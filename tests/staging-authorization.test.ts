@@ -53,6 +53,10 @@ async function call(
 ) {
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
+  // Cloud Run IAM uses this separate header so the application can still
+  // receive the Firebase ID token in Authorization for its own auth layer.
+  const iamToken = process.env.STAGING_IAM_TOKEN;
+  if (iamToken) headers["X-Serverless-Authorization"] = `Bearer ${iamToken}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(`${BASE}${path}`, {
     method,

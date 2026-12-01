@@ -155,7 +155,8 @@ export function buildContactSaveName(params: {
 
 export function maskPhoneRef(rawPhone: string): string {
   const digits = rawPhone.replace(/\D/g, '');
-  const tail = digits.length >= 4 ? digits.slice(-4) : '0000';
+  if (digits.length < 4) return 'Unverified / Pending';
+  const tail = digits.slice(-4);
   return `******${tail}`;
 }
 
@@ -264,7 +265,7 @@ function parseSingleBlock(block: string, overrideCode?: string): ParsedMsraEnqui
   );
 
   const missingFields: string[] = [
-    'Preferred meal plan (BB/HB/FB/AI)',
+    ...(children > 0 ? [] : ['Preferred meal plan (BB/HB/FB/AI)']),
     'Transfer preference & MLE flight timing',
     'Positive resort availability confirmation (Available)',
     'Verified supplier contract rate within RATE_TTL_DAYS = 14',
@@ -300,6 +301,106 @@ function parseSingleBlock(block: string, overrideCode?: string): ParsedMsraEnqui
   };
 }
 
+const MONTH_INDEX: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+  apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+  aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10,
+  october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+
+function isoDate(year: number, month: number, day: number): string | null {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date.toISOString().slice(0, 10);
+}
+
+function parseCompactDateRange(value: string): { checkIn: string; checkOut: string } | null {
+  const normalized = value.replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
+  let match = normalized.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\s*-\s*(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+  if (match) {
+    const checkIn = isoDate(Number(match[3]), MONTH_INDEX[match[2].toLowerCase()] || 0, Number(match[1]));
+    const checkOut = isoDate(Number(match[6]), MONTH_INDEX[match[5].toLowerCase()] || 0, Number(match[4]));
+    return checkIn && checkOut && checkOut > checkIn ? { checkIn, checkOut } : null;
+  }
+
+  match = normalized.match(/^(\d{1,2})\s+([A-Za-z]+)\s*-\s*(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+  if (match) {
+    const year = Number(match[5]);
+    const checkIn = isoDate(year, MONTH_INDEX[match[2].toLowerCase()] || 0, Number(match[1]));
+    const checkOut = isoDate(year, MONTH_INDEX[match[4].toLowerCase()] || 0, Number(match[3]));
+    return checkIn && checkOut && checkOut > checkIn ? { checkIn, checkOut } : null;
+  }
+
+  match = normalized.match(/^(\d{1,2})\s*-\s*(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+  if (match) {
+    const year = Number(match[4]);
+    const month = MONTH_INDEX[match[3].toLowerCase()] || 0;
+    const checkIn = isoDate(year, month, Number(match[1]));
+    const checkOut = isoDate(year, month, Number(match[2]));
+    return checkIn && checkOut && checkOut > checkIn ? { checkIn, checkOut } : null;
+  }
+  return null;
+}
+
+function parseCompactBatchLine(line: string): ParsedMsraEnquiry | null {
+  const numbered = line.trim().match(/^\d+[.)]\s*(.+)$/);
+  if (!numbered) return null;
+  const fields = numbered[1].split('|').map((field) => field.trim());
+  if (fields.length < 6) return null;
+  const header = fields.shift() || '';
+  const separator = header.match(/^(.+?)\s+[—–]\s+(.+)$/);
+  if (!separator) return null;
+
+  const resortName = separator[1].trim().replace(/&amp;/gi, '&');
+  const guestLabel = separator[2].trim();
+  const guestMatch = guestLabel.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+  const fullName = (guestMatch?.[1] || guestLabel).trim();
+  const country = (guestMatch?.[2] || 'Unknown').trim();
+  const rawPhone = fields[0] || '';
+  const rawEmail = fields[1] || '';
+  const dateRange = fields[2] || '';
+  const villaType = fields[3] || 'Villa Category Pending';
+  const occupancy = fields[4] || '';
+  const notes = fields.slice(5).join(' | ');
+  const dates = parseCompactDateRange(dateRange);
+  const checkIn = dates?.checkIn || '2027-02-05';
+  const checkOut = dates?.checkOut || '2027-02-12';
+  const { label: dateRangeShort, nights } = formatShortDateRange(checkIn, checkOut);
+  const adultsMatch = occupancy.match(/(\d+)\s*adults?/i);
+  const childrenMatch = occupancy.match(/(\d+)\s*children?/i);
+  const infantsMatch = occupancy.match(/(\d+)\s*infants?/i);
+  const adults = adultsMatch ? Number(adultsMatch[1]) : 2;
+  const children = childrenMatch ? Number(childrenMatch[1]) : 0;
+  const infants = infantsMatch ? Number(infantsMatch[1]) : 0;
+  const firstName = (fullName.split(/\s+/)[0] || 'Guest').replace(/[^a-zA-Z0-9'-]/g, '') || 'Guest';
+  const resortCode = resolveResortCode(resortName);
+  const occupancyLabel = formatOccupancyLabel(adults, children, infants);
+  const contactSaveName = buildContactSaveName({ resortCode, firstName, dateRangeShort, villaType, occupancyLabel });
+  const maskedPhone = maskPhoneRef(rawPhone);
+  const maskedEmail = maskEmailRef(rawEmail);
+  const hashSeed = rawPhone.replace(/\D/g, '') || rawEmail.toLowerCase() || firstName + ':' + checkIn;
+  const contactHash = computeDeterministicHash(hashSeed, 'wa_');
+  const dedupeKey = computeDeterministicHash([
+    'msra_enquiries', resortCode, firstName.toLowerCase(), checkIn, checkOut, maskedPhone, villaType.toLowerCase(),
+  ].join('|'), 'wamid.msra.');
+  const missingFields = [
+    ...(children > 0 ? [] : ['Preferred meal plan (BB/HB/FB/AI)']),
+    'Transfer preference & MLE flight timing',
+    'Positive resort availability confirmation (Available)',
+    'Verified supplier contract rate within RATE_TTL_DAYS = 14',
+  ];
+  if (!rawEmail) missingFields.unshift('Guest email address');
+  if (!dates) missingFields.unshift('Exact check-in & check-out dates');
+  if (!villaType || villaType === 'Villa Category Pending') missingFields.unshift('Requested villa category');
+  return {
+    sourceGroup: 'MSRA Enquiries', resortName, resortCode, fullName, firstName,
+    rawEmail, maskedEmail, rawPhone, maskedPhone, contactHash, country, villaType,
+    checkIn, checkOut, nights, dateRangeShort, adults, children, infants,
+    occupancyLabel, notes, contactSaveName, dedupeKey, missingFields,
+  };
+}
+
+
 export function parseMsraEnquiryBatch(rawText: string, overrideCode?: string): ParsedMsraEnquiry[] {
   const normalized = rawText.trim();
   if (!normalized) return [];
@@ -315,7 +416,58 @@ export function parseMsraEnquiryBatch(rawText: string, overrideCode?: string): P
     const parsed = parseSingleBlock(chunk, chunks.length === 1 ? overrideCode : undefined);
     if (parsed) results.push(parsed);
   }
-  return results;
+  const compactResults = normalized.split(/\r?\n/).map(parseCompactBatchLine).filter((item): item is ParsedMsraEnquiry => Boolean(item));
+  return [...results, ...compactResults];
+}
+
+export interface MsraFollowUpPrompt {
+  step: 'Fact sheet & map' | 'Official villa details' | 'Villa confirmation' | 'Children ages';
+  text: string;
+}
+
+function safeHttpsUrl(value?: string): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildMsraFollowUpPrompts(
+  enquiry: ParsedMsraEnquiry,
+  links: { factSheetUrl?: string; mapUrl?: string; officialVillaUrl?: string } = {},
+): MsraFollowUpPrompt[] {
+  const factSheetUrl = safeHttpsUrl(links.factSheetUrl);
+  const mapUrl = safeHttpsUrl(links.mapUrl);
+  const officialVillaUrl = safeHttpsUrl(links.officialVillaUrl);
+  const prompts: MsraFollowUpPrompt[] = [
+    {
+      step: 'Fact sheet & map',
+      text: factSheetUrl && mapUrl
+        ? `Thank you for considering ${enquiry.resortName}. Here is the resort fact sheet: ${factSheetUrl} and location map: ${mapUrl}.`
+        : `Thank you for considering ${enquiry.resortName}. I’ll share the verified resort fact sheet and location map with you shortly.`,
+    },
+    {
+      step: 'Official villa details',
+      text: officialVillaUrl
+        ? `Here are the official details for the ${enquiry.villaType}: ${officialVillaUrl}.`
+        : `I’ll share the resort’s official ${enquiry.villaType} details page once I verify the correct villa link.`,
+    },
+    {
+      step: 'Villa confirmation',
+      text: `Would you like me to proceed with the ${enquiry.villaType} you requested, or would you prefer another villa category?`,
+    },
+  ];
+  const childAgesProvided = /(?:children?|kids?)\s*(?:ages?|age)\s*[:=]?\s*\d+/i.test(enquiry.notes) || /\b\d+\s*(?:years?|yrs?)\b/i.test(enquiry.notes);
+  if (enquiry.children > 0 && !childAgesProvided) {
+    prompts.push({
+      step: 'Children ages',
+      text: `You mentioned ${enquiry.children} child${enquiry.children === 1 ? '' : 'ren'}. Could you please share each child’s age at the time of travel so we can verify the correct occupancy and pricing?`,
+    });
+  }
+  return prompts.slice(0, 4);
 }
 
 /**
