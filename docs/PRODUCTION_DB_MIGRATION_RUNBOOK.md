@@ -133,3 +133,17 @@ bash scripts/run-staging-authorization.sh
 ```
 
 Do not put token values in shell history, source files, logs, commits, or issue comments. This harness only performs the read/authorization checks and deliberately blocked unauthorized-write probes defined in `tests/staging-authorization.test.ts`.
+
+### Additional environment separation and resource inventory
+
+Further read-only checks on 2026-12-02 found:
+
+- **Firebase Auth separation is not in place:** both production `atoll-desk` and staging `atoll-desk-staging` currently set `FIREBASE_PROJECT_ID` and `FIREBASE_AUDIENCE` to `maldives-live-6424`. Treat this as a shared identity boundary, not isolated staging/prod Auth. Do not create test identities or modify verification state in this shared project. A separate staging Firebase project and its own Admin SDK/runtime configuration should be planned before broad staging account tests or production rollout.
+- **Cloud Run domain mappings:** `atolldesk.xyz`, `preview.atolldesk.xyz`, `atoll-desk.ai.studio`, and `atoll-desk-1.ai.studio` are mapped. No `reservationsandsales.atolldesk.xyz` mapping was returned. No DNS record for that partner hostname was returned from the `atolldesk-xyz` zone.
+- **Artifact Registry:** `atoll-staging` and `cloud-run-source-deploy` Docker repositories exist in `us-west1`.
+- **Secret Manager:** secret names were returned for the application and staging SQL passwords, Maps/Gemini keys, and staging TimelinesAI token. Only names were inspected; secret versions and values were not read.
+- **Cloud KMS:** the KMS API is not enabled in the project; the inventory command was declined rather than enabling an API or changing the project. No KMS keyring inventory is therefore available.
+- **Pub/Sub:** only the four Container Analysis notes/occurrences topics were returned.
+- **IAM:** the filtered project IAM query returned an Owner binding for the active operator identity and no explicit `roles/cloudsql.admin` binding. The production Cloud Run service still uses the default Compute Engine service account; staging uses a dedicated `atoll-desk-staging-runtime` service account. Review and narrow the human Owner binding and explicitly assign least-privilege migration access through an approved process before production work.
+
+No IAM, Auth, DNS, Cloud SQL, Secret Manager, KMS, Artifact Registry, or Cloud Run configuration was changed during this inventory. Secret values were never read.
