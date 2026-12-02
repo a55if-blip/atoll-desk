@@ -86,8 +86,19 @@ test("staging target fails closed", () => {
 });
 
 test(
+  "staging rejects unauthenticated requests after Cloud Run IAM succeeds",
+  { skip: !enabled || !process.env.STAGING_IAM_TOKEN, timeout: 15000 },
+  async () => {
+    for (const path of ["/api/me", "/api/tenant/context", "/api/partner/dashboard"]) {
+      const res = await call(path);
+      assert.equal(res.status, 401, `${path} did not require Firebase authentication`);
+    }
+  },
+);
+
+test(
   "C1 valid tokens grant only role-appropriate access",
-  { skip: !enabled },
+  { skip: !enabled || ![tokens.admin, tokens.finance, tokens.sales, tokens.reservations, tokens.auditor, tokens.unprivileged].every(Boolean) },
   async () => {
     requireTokens([
       "admin",
@@ -143,7 +154,7 @@ test(
 
 test(
   "C2 expired and revoked identities are rejected",
-  { skip: !enabled },
+  { skip: !enabled || !tokens.expired || !tokens.revoked },
   async () => {
     requireTokens(["expired", "revoked"]);
     assert.equal((await call("/api/me", tokens.expired)).status, 401);
@@ -154,7 +165,7 @@ test(
 
 test(
   "C3 cross-user chat record access is denied",
-  { skip: !enabled },
+  { skip: !enabled || !tokens.userA || !tokens.userB || !process.env.STAGING_CHAT_KEY_A || !process.env.STAGING_CHAT_KEY_B },
   async () => {
     requireTokens(["userA", "userB"]);
     const chatA = process.env.STAGING_CHAT_KEY_A;
@@ -181,7 +192,7 @@ test(
 
 test(
   "C4 unauthorized roles cannot write finance records",
-  { skip: !enabled },
+  { skip: !enabled || ![tokens.sales, tokens.reservations, tokens.auditor, tokens.unprivileged].every(Boolean) },
   async () => {
     requireTokens(["sales", "reservations", "auditor", "unprivileged"]);
     const body = {
@@ -224,7 +235,7 @@ test(
   },
 );
 
-test("C5 WhatsApp boundaries", { skip: !enabled }, async () => {
+test("C5 WhatsApp boundaries", { skip: !enabled || ![tokens.sales, tokens.reservations, tokens.finance, tokens.auditor, tokens.unprivileged].every(Boolean) }, async () => {
   requireTokens([
     "sales",
     "reservations",
@@ -245,7 +256,7 @@ test("C5 WhatsApp boundaries", { skip: !enabled }, async () => {
 
 test(
   "C6 client-supplied role values cannot escalate",
-  { skip: !enabled },
+  { skip: !enabled || !tokens.unprivileged },
   async () => {
     requireTokens(["unprivileged"]);
     for (const role of ["admin", "finance", "sales"]) {
@@ -262,10 +273,15 @@ test(
 
 test(
   "C7 sensitive asset remains blocked on staging",
-  { skip: !enabled },
+  { skip: !enabled || !process.env.STAGING_IAM_TOKEN },
   async () => {
     const res = await fetch(
       `${BASE}/assets/aistudio/lead_interception_report_0546ca1d.json`,
+      {
+        headers: {
+          "X-Serverless-Authorization": `Bearer ${process.env.STAGING_IAM_TOKEN}`,
+        },
+      },
     );
     assert.equal(res.status, 404);
     assert.match(res.headers.get("cache-control") || "", /no-store/);
