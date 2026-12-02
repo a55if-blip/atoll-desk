@@ -89,6 +89,7 @@ jobs:
           docker run -d --name atoll-desk-smoke -p 8080:3000 \
             -e NODE_ENV=production \
             -e ALLOW_IN_MEMORY_FALLBACK=true \
+            -e ATOLL_ALLOW_LOCALHOST_API=true \
             -e FIREBASE_PROJECT_ID=atoll-desk-ci-test-project \
             atoll-desk:ci
           trap 'docker rm -f atoll-desk-smoke >/dev/null 2>&1 || true' EXIT
