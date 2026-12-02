@@ -55,5 +55,5 @@
 - [x] Run full build, lint, tests, and staging acceptance suite (193 local tests passed; 11 deployed staging checks passed with zero skips; 10 staging-only checks remain skipped in the local unit suite and are covered by the deployed acceptance run).
 - [x] Verify production remains on the existing revision at 100% traffic and no schema/DNS changes occurred.
 - [x] Verify real Firebase cross-project token evidence and populate the final readiness attestation (staging 200 / production 401; readiness evaluator passed on production revision `00058-geq` and identity readiness passed on staging revision `00023-toj`).
-- [ ] Update the release PR with exact evidence and remaining unrelated launch dependencies.
+- [x] Update draft PR #2 with exact recovery/identity evidence, candidate revisions, traffic safeguards and separate outstanding launch gates (`00329f76b85df0569fd900d57857999827d25274`).
 - [x] Complete a separate self-review: exact-service/one-shot recovery guard, generation-pinned object writes, SHA-256 read-back verification, temporary dump cleanup, staging-only synthetic issuer routing, production Firebase revocation verification, and secret-safe readiness output.
