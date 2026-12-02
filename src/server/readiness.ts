@@ -149,6 +149,10 @@ function evaluateFirebaseIdentityIsolation(env: ReadinessEnvironment, nowMs: num
     'ATOLL_STAGING_IDENTITY_COUNT',
     'ATOLL_STAGING_IDENTITY_AUDIT_RESULT',
     'ATOLL_STAGING_IDENTITY_AUDIT_AT',
+    'ATOLL_STAGING_FIREBASE_IAM_ISOLATION_RESULT',
+    'ATOLL_STAGING_FIREBASE_IAM_ISOLATION_AT',
+    'ATOLL_STAGING_SQL_SECRET_IAM_ISOLATION_RESULT',
+    'ATOLL_STAGING_SQL_SECRET_IAM_ISOLATION_AT',
     'ATOLL_STAGING_AUTH_ACCEPTANCE_RESULT',
     'ATOLL_STAGING_AUTH_ACCEPTANCE_AT',
     'ATOLL_STAGING_AUTH_ACCEPTANCE_PASSED_COUNT',
@@ -169,6 +173,9 @@ function evaluateFirebaseIdentityIsolation(env: ReadinessEnvironment, nowMs: num
 
   const auditFresh = isFreshTimestamp(env.ATOLL_STAGING_IDENTITY_AUDIT_AT, nowMs, 24 * 60 * 60 * 1000);
   const acceptanceFresh = isFreshTimestamp(env.ATOLL_STAGING_AUTH_ACCEPTANCE_AT, nowMs, 24 * 60 * 60 * 1000);
+  const iamAuditFresh =
+    isFreshTimestamp(env.ATOLL_STAGING_FIREBASE_IAM_ISOLATION_AT, nowMs, 24 * 60 * 60 * 1000) &&
+    isFreshTimestamp(env.ATOLL_STAGING_SQL_SECRET_IAM_ISOLATION_AT, nowMs, 24 * 60 * 60 * 1000);
   const commonAuditPassed =
     env.ATOLL_STAGING_FIREBASE_PROJECT_ID === 'dddd-ace72' &&
     env.ATOLL_PRODUCTION_FIREBASE_PROJECT_ID === 'maldives-live-6424' &&
@@ -176,6 +183,8 @@ function evaluateFirebaseIdentityIsolation(env: ReadinessEnvironment, nowMs: num
     env.ATOLL_STAGING_SYNTHETIC_USERS_ABSENT_FROM_PROD === 'true' &&
     env.ATOLL_STAGING_IDENTITY_COUNT === '9' &&
     env.ATOLL_STAGING_IDENTITY_AUDIT_RESULT === 'passed' &&
+    env.ATOLL_STAGING_FIREBASE_IAM_ISOLATION_RESULT === 'passed' &&
+    env.ATOLL_STAGING_SQL_SECRET_IAM_ISOLATION_RESULT === 'passed' &&
     env.ATOLL_STAGING_AUTH_ACCEPTANCE_RESULT === 'passed' &&
     env.ATOLL_STAGING_AUTH_ACCEPTANCE_PASSED_COUNT === '11' &&
     env.ATOLL_STAGING_AUTH_ACCEPTANCE_SKIPPED_COUNT === '0' &&
@@ -184,6 +193,7 @@ function evaluateFirebaseIdentityIsolation(env: ReadinessEnvironment, nowMs: num
     env.ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_RESULT === 'passed' &&
     auditFresh &&
     acceptanceFresh &&
+    iamAuditFresh &&
     isFreshTimestamp(env.ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_AT, nowMs, 24 * 60 * 60 * 1000) &&
     isFreshTimestamp(env.ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_AT, nowMs, 24 * 60 * 60 * 1000);
 
@@ -209,8 +219,8 @@ function evaluateFirebaseIdentityIsolation(env: ReadinessEnvironment, nowMs: num
     return {
       status: 'passed',
       detail: productionSafe
-        ? 'Production Firebase Auth is pinned to maldives-live-6424. Nine synthetic staging identities are absent from production, the staging-only verifier is disabled in production, and real staging Firebase tokens are accepted only by staging and rejected by production. All 11 role/tenant authorization checks passed, including the controlled synthetic finance-write fixture.'
-        : 'Staging Firebase Auth is pinned to dddd-ace72. Nine synthetic staging identities are absent from production, the staging-only verifier is enabled only on this staging service, and real Firebase token verification is isolated from production. All 11 role/tenant authorization checks passed, including the controlled synthetic finance-write fixture.',
+        ? 'Production Firebase Auth is pinned to maldives-live-6424. Nine synthetic staging identities are absent from production, Firebase Auth and SQL-secret IAM grants are scoped to their respective runtime service accounts, the staging-only verifier is disabled in production, and real staging Firebase tokens are accepted only by staging and rejected by production. All 11 role/tenant authorization checks passed, including the controlled synthetic finance-write fixture.'
+        : 'Staging Firebase Auth is pinned to dddd-ace72. Nine synthetic staging identities are absent from production, Firebase Auth and SQL-secret IAM grants are scoped to their respective runtime service accounts, the staging-only verifier is enabled only on this staging service, and real Firebase token verification is isolated from production. All 11 role/tenant authorization checks passed, including the controlled synthetic finance-write fixture.',
       action: 'Keep the Firebase project IDs and audiences distinct; verify real staging Firebase tokens are rejected by production, and rerun the identity audit and staging authorization suite for each release.',
     };
   }

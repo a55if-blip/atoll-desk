@@ -1,6 +1,6 @@
 # Atoll Desk platform / partner launch runbook
 
-Last updated: 2026-12-01
+Last updated: 2026-12-02
 
 ## Verified deployment state
 
@@ -147,3 +147,22 @@ Further read-only checks on 2026-12-02 found:
 - **IAM:** the filtered project IAM query returned an Owner binding for the active operator identity and no explicit `roles/cloudsql.admin` binding. The production Cloud Run service still uses the default Compute Engine service account; staging uses a dedicated `atoll-desk-staging-runtime` service account. Review and narrow the human Owner binding and explicitly assign least-privilege migration access through an approved process before production work.
 
 No IAM, Auth, DNS, Cloud SQL, Secret Manager, KMS, Artifact Registry, or Cloud Run configuration was changed during this inventory. Secret values were never read.
+
+## Superseding live revalidation — 2026-12-02 10:50 UTC
+
+This section supersedes the older live-inventory statements above where they conflict.
+
+- Production Cloud SQL `ai-studio-3ca8daf3` is currently **RUNNABLE**, PostgreSQL 18 Developer Edition. Automated backups and PITR remain disabled; the Cloud SQL Admin backup API remains unsupported for this edition.
+- A fresh logical production recovery point was exported at `2026-12-02T10:27:49.296Z` to `gs://atoll-desk-prod-recovery-89965565109/atoll-desk/production/2026-12-02T10-27-49-296Z/database.dump`. SHA-256 was verified on download/read-back; dump generation `1796207269536470`; manifest generation `1796207269928835`; 97 archive entries.
+- The complete archive was downloaded to a mode-0600 file on the authorized Mac and restored with PostgreSQL 18.7 into an isolated local database. The restore completed; 18 public tables and 24 database objects were verified. The temporary restore database was dropped, the local dump was removed, and the temporary PostgreSQL server was stopped. This is a verified logical recovery point, not managed PITR.
+- Production candidate `atoll-desk-00056-pav` is Ready on image digest `sha256:23775ca2cea314dceda050e9b210d4dadbe49f6cf31c3b1242b572b259b8939c`, tagged `production-recovery-verified`, with **0% traffic** and the one-shot export flag removed. Production traffic remains 100% on `atoll-desk-00031-44q`.
+- The production candidate `atoll-desk-00056-pav` root returned HTTP 200; `/api/me` returned HTTP 401 without Firebase authentication. It uses production Firebase project/audience `maldives-live-6424` and has no staging test-auth secret or synthetic verifier.
+- Staging candidate `atoll-desk-staging-00021-wey` is Ready on image digest `sha256:575be09c98c50dbe923e21cce51639301ad769a47cbd56264350398f816fc2ab`, tagged `partner-release-candidate`, with **0% traffic**. Staging traffic remains 100% on `atoll-desk-staging-00003-qjw`.
+- Staging Firebase Auth is now isolated in project `dddd-ace72`; production remains on `maldives-live-6424`. Nine dedicated synthetic staging identities were verified absent from the production Auth project. No production users or verification states were changed.
+- IAM policy review confirmed Firebase Auth viewer grants are separated by runtime: the staging service account is bound only on `dddd-ace72`, and the production service account only on `maldives-live-6424`. Secret Manager accessor bindings are also separated: each runtime can read only its own SQL password secret.
+- The deployed staging authorization suite completed **11 passed, 0 skipped, 0 failed**, including a controlled synthetic finance write in the isolated staging database. No production finance fixture was created or written.
+- `src/server/readiness.ts` now requires explicit, fresh real-Firebase-token evidence in both directions, in addition to project separation, absence of staging identities in production, and the 11-pass/0-skip staging authorization evidence. It does not infer token acceptance from the synthetic HMAC test suite.
+- `scripts/verify-firebase-identity-isolation.mjs` is the dedicated real-token check. It uses IAM-backed signing through the existing staging runtime service account, keeps the short-lived token in memory, requires staging `/api/me` to accept it, and verifies that production Firebase Admin rejects the staging token without sending it to a production API route. It has not yet been executed; the review-panel action remains pending.
+- The production recovery gate is verified. The identity-isolation gate remains incomplete until the real Firebase token test passes and its timestamped evidence is installed in the candidate environment. No production traffic shift, DNS mapping, production schema migration, or customer-facing send has occurred. Production data was downloaded only for the authorized restore test; the local dump and temporary restore database were removed afterward.
+
+The PostgreSQL admin password file remains prepared locally with mode 0600 but has not been applied. Production migrations remain a separate gated operation; do not use `ai_studio_app_user` for DDL. The existing production SQL host path under `/app/cloudsql` is intentional for this service and must not be replaced with the staging `/cloudsql` path.

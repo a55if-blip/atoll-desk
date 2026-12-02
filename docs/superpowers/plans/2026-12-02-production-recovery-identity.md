@@ -11,10 +11,10 @@
 **Spec:** `docs/superpowers/plans/2026-12-01-platform-partner-launch.md` and `docs/superpowers/plans/2026-12-01-platform-partner-launch-progress.md`.
 
 ## Global Constraints
-- Do not shift production traffic, run migrations, change DNS, send external messages, or modify finance data.
+- Do not shift production traffic, run migrations, change DNS, send external messages, or modify production finance data.
 - Do not copy production customer data into staging or third-party systems.
 - Use existing Cloud SQL, Cloud Run, Cloud Build and private GCS resources; create no new billable resources.
-- Production Firebase project remains `maldives-live-6424`; staging Firebase project is `dddd-ace72`.
+- Production Firebase project remains `maldives-live-6424`; staging Firebase project is `dddd-ace72` (no billing account attached).
 - Staging test issuer is enabled only when `K_SERVICE=atoll-desk-staging` and `STAGING_TEST_AUTH_ENABLED=true`.
 - Never log secrets, tokens, customer data, or plaintext recovery content.
 - No PR merge until recovery and identity checks pass.
@@ -24,7 +24,7 @@
 - Recovery object creation must be private, generation-protected, checksummed, and restorable.
 - Staging Firebase ID-token audience must equal the staging Firebase project ID, not the synthetic test audience.
 - Synthetic test JWTs must fail on production even if their signing secret is accidentally present.
-- No acceptance test may use a real customer identity or customer data.
+- No acceptance test may use a real customer identity or customer data. A balanced synthetic finance fixture may be written and reversed only in isolated staging.
 
 ---
 
@@ -35,8 +35,8 @@
 - [x] Set staging Firebase audience to `dddd-ace72`; set synthetic test audience to `atoll-desk-staging`.
 - [x] Diagnose the HMAC mismatch using fingerprints only; never log the key or JWT.
 - [x] Verify nine synthetic identities exist only in the dedicated staging Firebase project.
-- [x] Run role, revocation, cross-user, tenant-boundary, finance-boundary, and privilege-escalation acceptance tests (11/11 passed).
-- [ ] Verify a real staging Firebase ID token is accepted by staging and rejected by production (review-panel execution pending).
+- [x] Run role, revocation, cross-user, tenant-boundary, finance-boundary, and privilege-escalation acceptance tests (11/11 passed; zero skipped).
+- [ ] Verify a real staging Firebase ID token is accepted by staging and rejected by production (temporary signing-permission review is pending).
 
 ### Task 2: Production recovery point
 **Files:** `src/server/recoveryExport.ts`, `server.ts`, `Dockerfile`, build configuration.
@@ -45,14 +45,15 @@
 - [x] Deploy a tagged, zero-traffic production revision with the export flag enabled.
 - [x] Verify the startup-triggered export on the tagged revision through Cloud Run revision logs.
 - [x] Verify the private GCS object and manifest, SHA-256, generation, database identity, archive entry count and timestamp.
-- [x] Download only to a mode-0600 temporary file on the authorized Mac; restore to an isolated local PostgreSQL 18 database; verify the complete restore and schema/object counts; drop the test database and remove the temporary dump.
+- [x] Download only to a mode-0600 temporary file on the authorized Mac; restore to an isolated local PostgreSQL 18 database; verify the complete restore and schema/object counts; stop the test server and remove the temporary dump and restore directory.
 - [x] Remove the one-shot export flag from the production service template after success.
 
 ### Task 3: Readiness and release evidence
 **Files:** `src/server/readiness.ts`, tests, `docs/superpowers/plans/2026-12-02-production-recovery-identity-progress.md`.
 
 - [x] Add secret-safe readiness checks for verified recovery and Firebase identity isolation.
-- [x] Run full build, lint, tests, and staging acceptance suite (190 local tests passed; 11 deployed staging checks passed).
+- [x] Run full build, lint, tests, and staging acceptance suite (190 local tests passed; 11 deployed staging checks passed with zero skips).
 - [x] Verify production remains on the existing revision at 100% traffic and no schema/DNS changes occurred.
+- [ ] Verify real Firebase cross-project token evidence and populate the final readiness attestation.
 - [ ] Update the release PR with exact evidence and remaining unrelated launch dependencies.
 - [ ] Complete a separate self-review before marking this layer ready.

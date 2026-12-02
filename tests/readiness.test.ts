@@ -92,6 +92,10 @@ const IDENTITY_EVIDENCE: ReadinessEnvironment = {
   ATOLL_STAGING_IDENTITY_COUNT: '9',
   ATOLL_STAGING_IDENTITY_AUDIT_RESULT: 'passed',
   ATOLL_STAGING_IDENTITY_AUDIT_AT: '2026-12-02T09:18:29.000Z',
+  ATOLL_STAGING_FIREBASE_IAM_ISOLATION_RESULT: 'passed',
+  ATOLL_STAGING_FIREBASE_IAM_ISOLATION_AT: '2026-12-02T09:18:29.000Z',
+  ATOLL_STAGING_SQL_SECRET_IAM_ISOLATION_RESULT: 'passed',
+  ATOLL_STAGING_SQL_SECRET_IAM_ISOLATION_AT: '2026-12-02T09:18:29.000Z',
   ATOLL_STAGING_AUTH_ACCEPTANCE_RESULT: 'passed',
   ATOLL_STAGING_AUTH_ACCEPTANCE_AT: '2026-12-02T08:56:11.000Z',
   ATOLL_STAGING_AUTH_ACCEPTANCE_PASSED_COUNT: '11',
@@ -175,6 +179,27 @@ test('staging Firebase identity isolation requires the dedicated project and sta
     nowMs: EVIDENCE_NOW,
   });
   assert.equal(productionProjectOnStaging.find((item) => item.id === 'firebase-identity-isolation')?.status, 'blocked');
+});
+
+test('Firebase identity readiness requires isolated Auth and SQL Secret Manager IAM grants', () => {
+  const env: ReadinessEnvironment = {
+    ...IDENTITY_EVIDENCE,
+    K_SERVICE: 'atoll-desk',
+    FIREBASE_PROJECT_ID: 'maldives-live-6424',
+    FIREBASE_AUDIENCE: 'maldives-live-6424',
+  };
+  const crossProjectAuthGrant = buildReadinessChecks({
+    tables: new Set(),
+    env: { ...env, ATOLL_STAGING_FIREBASE_IAM_ISOLATION_RESULT: 'failed' },
+    databaseOk: true,
+    nowMs: EVIDENCE_NOW,
+  });
+  assert.equal(crossProjectAuthGrant.find((item) => item.id === 'firebase-identity-isolation')?.status, 'blocked');
+
+  const missingSecretIsolation = { ...env };
+  delete missingSecretIsolation.ATOLL_STAGING_SQL_SECRET_IAM_ISOLATION_RESULT;
+  const missing = buildReadinessChecks({ tables: new Set(), env: missingSecretIsolation, databaseOk: true, nowMs: EVIDENCE_NOW });
+  assert.equal(missing.find((item) => item.id === 'firebase-identity-isolation')?.status, 'not_configured');
 });
 
 test('new recovery and identity readiness checks never expose hashes or staging test secrets', () => {
