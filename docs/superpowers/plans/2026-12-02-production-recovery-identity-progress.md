@@ -55,3 +55,19 @@
 - Self-review confirmed: the recovery exporter is inert outside the exact production service and one-shot flag; object writes use generation preconditions and read-back SHA-256 verification; temporary dumps are removed; synthetic HMAC auth requires the exact staging service, enabled flag and dedicated issuer; production uses Firebase `verifyIdToken(token, true)`; readiness output excludes secrets and hashes.
 - No PR merge, DNS update, database migration, customer messaging, production finance write, or production traffic shift was performed.
 - **Recovery and identity-isolation layer: COMPLETE.** It is ready as a prerequisite for the next controlled release gate; this does not certify the separate tenant-migration, partner-domain, portfolio, or integration launch gates.
+
+
+## Revalidation against current deployed candidates — 2026-12-02
+
+This revalidation supersedes the earlier staging candidate references above.
+
+- Current production recovery attestation: `atoll-desk-00058-geq`, Ready, image digest `sha256:23775ca2cea314dceda050e9b210d4dadbe49f6cf31c3b1242b572b259b8939c`; recovery hash, generation, restore timestamp, 18 restored tables, 97 archive entries, and 24-hour maximum age are recorded on the revision.
+- Current staging candidate: `atoll-desk-staging-00025-fit`, Ready, image digest `sha256:42b33762653ca3454a4a5e809c3e29045fb0ea9505aec9a0031439feea34b878`; Firebase project `dddd-ace72`, production project `maldives-live-6424`, nine synthetic staging identities, Firebase IAM isolation, SQL-secret IAM isolation, and real-token cross-project acceptance/rejection attestations are present.
+- Staging traffic is 100% on `atoll-desk-staging-00025-fit`; prior staging revisions `00003-qjw` and `00009-dus` receive 0%. The current candidate was tested directly through the authenticated Cloud Run proxy.
+- Current staging authorization suite: **11 passed, 0 failed, 0 skipped**. The controlled finance fixture was a synthetic balanced USD 1.00 journal (1010 debit / 3010 credit); the test created and formally reversed it in the isolated staging database. No production finance operation was performed.
+- Current production candidate read-only smoke: homepage 200; `/api/finance/health` returned `200 {"ok":true}`; unauthenticated `/api/me`, `/api/tenant/context`, and `/api/partner/dashboard` returned 401 with private/no-store headers.
+- Independent recovery restore repeated against the exact GCS object: local mode-0600 download SHA-256 matched `1192a2216e5946730383456bb10a076a8fe846a393ecc285161b39a43b6cdb64`; PostgreSQL 18.7 restore completed with 18 public tables, 23 indexes, and 97 archive entries. The temporary PostgreSQL 18 instance and restore directory were removed; the pre-existing local PostgreSQL cluster was not changed.
+- The recovery object is not publicly readable (anonymous GET returned 401). Resource-level Secret Manager policies list only the staging runtime identity for the staging SQL secret and only the production runtime identity for the production SQL secret. Project-level IAM review found no project-wide Secret Manager accessor grant to the staging runtime identity; the production Editor role does not include secret-version access.
+- Production traffic remains 100% on `atoll-desk-00031-44q`; production candidate `00058-geq` receives 0%. No production migration, traffic shift, DNS change, customer message, or production finance write was made.
+
+**Final disposition remains: recovery and identity-isolation layer COMPLETE and ready for the next controlled release gate.** Native Cloud SQL PITR remains unavailable on the Developer edition and is explicitly not claimed as enabled; the verified logical recovery path is subject to its recorded 24-hour freshness gate.

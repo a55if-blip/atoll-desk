@@ -1,6 +1,32 @@
 # Atoll Desk Completion Goal and Release Gate
 
-Updated: 2026-12-01
+Updated: 2026-12-02
+
+## Latest external recovery and identity-isolation gate — COMPLETE (2026-12-02)
+
+This section supersedes older dated statements below about the production database identity, recovery point, and staging identity availability. It certifies this layer only; it does not declare the entire Atoll Desk platform live.
+
+### Recovery — verified
+- Production Cloud Run service `atoll-desk` is in project `maldivesagent-72de7-492913`, region `us-west1`; its configured Cloud SQL target is instance `ai-studio-3ca8daf3`, database `cloud_sql_production_database`, PostgreSQL 18.6.
+- Latest verified logical recovery point: `2026-12-02T10:27:49.296Z`, object generation `1796207269536470`, 56,655 bytes, SHA-256 `1192a2216e5946730383456bb10a076a8fe846a393ecc285161b39a43b6cdb64`; 97 archive entries and 18 source public tables.
+- Cloud Run revision `atoll-desk-00053-nit` logged `RECOVERY_EXPORT_SUCCESS` after dump and manifest read-back SHA-256 verification.
+- Independently downloaded the exact object to a mode-0600 file, verified its SHA-256, and restored it using an isolated PostgreSQL 18.7 instance. Restore validation: 18 public tables, 23 indexes, 97 archive entries. No customer row contents were printed; the temporary restore server and data directory were removed.
+- Anonymous retrieval of the recovery object returns HTTP 401; it is not publicly readable.
+- Production candidate revision `atoll-desk-00058-geq` is Ready and tagged `production-recovery-verified`. Its read-only database health endpoint returned HTTP 200; unauthenticated `/api/me`, `/api/tenant/context`, and `/api/partner/dashboard` returned HTTP 401.
+- Production traffic remains 100% on `atoll-desk-00031-44q`; candidate `00058-geq` receives 0% production traffic.
+- Cloud SQL Developer edition does not support managed backups/PITR. The verified current recovery mechanism is an application-level logical dump with a 24-hour maximum-age gate; native PITR remains a separate edition/cost decision and is not represented as enabled.
+
+### Identity isolation — verified
+- Staging Firebase project is `dddd-ace72`; production Firebase project is `maldives-live-6424`.
+- Nine synthetic staging identities are present in staging and absent from production.
+- The staging runtime service account has Firebase Auth viewer access on the staging Firebase project; the production runtime service account has Firebase Auth viewer access on the production Firebase project. No cross-project Firebase Auth binding was found.
+- Secret Manager bindings are environment-scoped: the staging runtime service account is the only listed accessor on `atoll-desk-staging-sql-password`; the production runtime service account is the only listed accessor on `atoll-sql-password`. The production service account's project-level Editor role does not include `secretmanager.versions.access`; the staging service account has no project-wide Secret Manager accessor binding.
+- Staging candidate `atoll-desk-staging-00025-fit` is Ready and currently receives 100% of staging traffic. Its Firebase project/audience is `dddd-ace72`; production continues to use `maldives-live-6424`.
+- Re-ran the deployed staging authorization suite through the authenticated Cloud Run proxy with a controlled synthetic finance fixture: **11 passed, 0 failed, 0 skipped**. This included the authorized finance journal create-and-reversal test, unauthorized finance-write denials, expired/revoked identity rejection, WhatsApp role boundaries, client-role escalation denial, and platform/partner workspace isolation.
+- The candidate's recorded real-Firebase cross-project attestation is also present: staging token accepted by staging and rejected by the production candidate; the temporary synthetic identity was deleted after that test.
+
+### Disposition
+**Recovery and identity-isolation layer: COMPLETE — ready as a prerequisite for the next controlled release gate.** No production traffic switch, schema migration, DNS change, customer messaging, or production finance write was performed. Tenant migration, partner-domain/DNS verification, resort portfolio selection, and live provider integrations remain separate release gates.
 
 ## Delivery goal
 
