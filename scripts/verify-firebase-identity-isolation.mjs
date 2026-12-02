@@ -8,6 +8,8 @@ const required = [
   'STAGING_SIGNING_SERVICE_ACCOUNT',
   'STAGING_PROXY_URL',
   'STAGING_CANDIDATE_URL',
+  'PRODUCTION_PROXY_URL',
+  'PRODUCTION_CANDIDATE_URL',
 ];
 for (const name of required) {
   if (!process.env[name]) throw new Error(`Missing required environment variable: ${name}`);
@@ -23,7 +25,11 @@ if (process.env.STAGING_FIREBASE_TEST_EMAIL !== 'atoll-staging-platform-admin@ex
 }
 
 const stagingCandidate = new URL(process.env.STAGING_CANDIDATE_URL);
-if (!stagingCandidate.hostname.includes('atoll-desk-staging')) {
+const productionCandidate = new URL(process.env.PRODUCTION_CANDIDATE_URL);
+if (stagingCandidate.protocol !== 'https:' || productionCandidate.protocol !== 'https:'
+  || !stagingCandidate.hostname.includes('atoll-desk-staging')
+  || !productionCandidate.hostname.includes('atoll-desk-rhiad5tcea-uw.a.run.app')
+  || productionCandidate.hostname.includes('staging')) {
   throw new Error('Candidate hostnames do not match the expected Cloud Run services.');
 }
 
@@ -90,9 +96,17 @@ const staging = await checkApi(
 if (staging.status !== 200) {
   throw new Error(`Staging Firebase ID token was not accepted (HTTP ${staging.status}).`);
 }
+const productionApi = await checkApi(
+  process.env.PRODUCTION_PROXY_URL,
+  productionCandidate,
+  exchangeBody.idToken,
+);
+if (productionApi.status !== 401) {
+  throw new Error(`Production API did not reject the staging Firebase ID token (HTTP ${productionApi.status}).`);
+}
 
-// Match production middleware's Firebase Admin verification, without sending
-// the synthetic staging token to a production API route or writing a user row.
+// Independently verify that production Firebase Admin rejects the staging
+// audience. The production API request above also exercises its real middleware.
 const productionAppName = 'atoll-desk-production-auth-isolation-check';
 const productionApp = getApps().find((candidate) => candidate.name === productionAppName)
   || initializeApp({ projectId: productionProjectId }, productionAppName);
@@ -126,6 +140,8 @@ console.log(JSON.stringify({
   productionFirebaseAdminRejectedStagingToken: productionRejected,
   productionRejectionCode,
   stagingHttpStatus: staging.status,
+  productionApiHttpStatus: productionApi.status,
+  productionApiRejectedStagingToken: productionApi.status === 401,
   completedAt: new Date(completedAt).toISOString(),
   tokenOrSecretLogged: false,
 }, null, 2));

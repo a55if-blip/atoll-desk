@@ -27,7 +27,7 @@
 - Secret Manager access is environment-scoped: the staging runtime can read only the staging SQL password secret, and the production runtime can read only the production SQL password secret.
 - Production revision explicitly records `ATOLL_STAGING_SYNTHETIC_AUTH_DISABLED_IN_PROD=true` and `ATOLL_STAGING_SYNTHETIC_USERS_ABSENT_FROM_PROD=true`.
 - Staging revision `atoll-desk-staging-00023-toj` is Ready with Firebase project/audience `dddd-ace72`, synthetic audience `atoll-desk-staging`, and the final real-token cross-project attestation.
-- Staging acceptance attestation: 11 passed, 0 skipped, recorded at `2026-12-02T10:22:50Z`. Coverage includes role access, revocation, cross-user access, tenant confinement, finance authorization, and client-side role-escalation rejection.
+- Staging acceptance attestation: 11 passed, 0 skipped, recorded at `2026-12-02T10:22:50Z` against revision `atoll-desk-staging-00021-wey`. Cloud Run logs confirm one synthetic finance journal POST returned 201, its reversal returned 201, and 21 unauthorized finance-write attempts returned 403. Final readiness revision `atoll-desk-staging-00023-toj` uses the same immutable image digest `sha256:575be09c98c50dbe923e21cce51639301ad769a47cbd56264350398f816fc2ab`; only evidence environment variables were updated.
 - The staging candidate remains tagged/no-traffic; the existing staging service traffic was not shifted.
 
 ## Final real-Firebase cross-project proof — passed
@@ -49,8 +49,9 @@
 ## Final verification and release controls
 
 - Focused readiness suite: 14 passed, 0 failed, 0 skipped.
-- Full local suite: 192 passed, 0 failed, 10 staging-only checks skipped by design; the deployed staging authorization suite is separately attested at 11 passed, 0 skipped.
+- Full local suite: 193 passed, 0 failed, 10 staging-only checks skipped by design; the deployed staging authorization suite is separately attested at 11 passed, 0 skipped.
 - Vite production build passed; TypeScript lint passed; `git diff --check` passed. Vite emitted only the existing large 3D chunk advisory.
 - Production recovery dump SHA-256 and restore SHA-256 match; the archive contains 97 entries and the isolated PostgreSQL 18 restore verified 18 public tables and 24 restored database objects.
+- Self-review confirmed: the recovery exporter is inert outside the exact production service and one-shot flag; object writes use generation preconditions and read-back SHA-256 verification; temporary dumps are removed; synthetic HMAC auth requires the exact staging service, enabled flag and dedicated issuer; production uses Firebase `verifyIdToken(token, true)`; readiness output excludes secrets and hashes.
 - No PR merge, DNS update, database migration, customer messaging, production finance write, or production traffic shift was performed.
 - **Recovery and identity-isolation layer: COMPLETE.** It is ready as a prerequisite for the next controlled release gate; this does not certify the separate tenant-migration, partner-domain, portfolio, or integration launch gates.

@@ -52,8 +52,8 @@
 **Files:** `src/server/readiness.ts`, tests, `docs/superpowers/plans/2026-12-02-production-recovery-identity-progress.md`.
 
 - [x] Add secret-safe readiness checks for verified recovery and Firebase identity isolation.
-- [x] Run full build, lint, tests, and staging acceptance suite (192 local tests passed; 11 deployed staging checks passed with zero skips; 10 staging-only checks remain skipped in the local unit suite and are covered by the deployed acceptance run).
+- [x] Run full build, lint, tests, and staging acceptance suite (193 local tests passed; 11 deployed staging checks passed with zero skips; 10 staging-only checks remain skipped in the local unit suite and are covered by the deployed acceptance run).
 - [x] Verify production remains on the existing revision at 100% traffic and no schema/DNS changes occurred.
 - [x] Verify real Firebase cross-project token evidence and populate the final readiness attestation (staging 200 / production 401; readiness evaluator passed on production revision `00058-geq` and identity readiness passed on staging revision `00023-toj`).
 - [ ] Update the release PR with exact evidence and remaining unrelated launch dependencies.
-- [ ] Complete a separate self-review before marking this layer ready.
+- [x] Complete a separate self-review: exact-service/one-shot recovery guard, generation-pinned object writes, SHA-256 read-back verification, temporary dump cleanup, staging-only synthetic issuer routing, production Firebase revocation verification, and secret-safe readiness output.

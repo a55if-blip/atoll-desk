@@ -306,3 +306,17 @@ test("system readiness report is authenticated, admin-only and registered after 
   assert.ok(routeAt > defaultGate, "readiness route must remain behind the host boundary");
   assert.match(serverSrc.slice(routeAt, routeAt + 1800), /information_schema\.tables/);
 });
+
+
+test("real Firebase identity isolation verifier checks staging acceptance and production API rejection", () => {
+  const verifier = readFileSync(
+    new URL("../scripts/verify-firebase-identity-isolation.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.ok(verifier.includes("STAGING_PROXY_URL"));
+  assert.ok(verifier.includes("PRODUCTION_PROXY_URL"));
+  assert.ok(verifier.includes("staging.status !== 200"));
+  assert.ok(verifier.includes("productionApi.status !== 401"));
+  assert.ok(verifier.includes("productionCandidate.hostname.includes('staging')"));
+  assert.ok(verifier.includes("tokenOrSecretLogged: false"));
+});
