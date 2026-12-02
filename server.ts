@@ -75,6 +75,7 @@ import { encryptLeadContact, parseLeadContactKeyring } from './src/server/tenant
 import { isPhoneCountryConsistent, normalizeEmailForMatch, normalizePhoneForMatch } from './src/utils/contactIdentity.ts';
 import { syncMinistryCatalog } from './src/server/ministryCatalogSync.ts';
 import { buildReadinessChecks } from './src/server/readiness.ts';
+import { seedStagingTenantFixtures } from './src/server/stagingFixtures.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -282,7 +283,7 @@ async function startServer() {
     const path = req.originalUrl.split('?')[0];
     const hostname = normalizeRequestHostname(String(req.headers.host || ''));
     if (isLocalhostApiBypassAllowed(hostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) return next();
-    if (path === '/api/me' || path === '/api/tenant/context' || path === '/api/tenant/properties') {
+    if (path === '/api/me' || path === '/api/tenant/context' || path === '/api/tenant/properties' || path === '/api/finance/health') {
       return next();
     }
     return blockPartnerLegacyWorkspace(req, res, next);
@@ -1180,11 +1181,11 @@ async function startServer() {
   });
 
   // Live WhatsApp Web Multi-Device QR Pairing & Read-Only All-Chats Sync (Zero Auto-Send, Zero QR DB Storage)
-  app.get('/api/whatsapp/web/status', (_req, res) => {
+  app.get('/api/whatsapp/web/status', requireAnyRole('admin', 'sales', 'reservations'), (_req, res) => {
     res.json(whatsappWebManager.getStatus());
   });
 
-  app.post('/api/whatsapp/web/connect', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/connect', requireAnyRole('admin', 'reservations'), async (req: AuthRequest, res) => {
     try {
       const reset = req.body?.reset === true;
       const snapshot = await whatsappWebManager.startSession({ reset });
@@ -1197,7 +1198,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/web/disconnect', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/disconnect', requireAnyRole('admin', 'reservations'), async (req: AuthRequest, res) => {
     try {
       const logout = req.body?.logout === true;
       const snapshot = await whatsappWebManager.disconnect({ logout });
@@ -1210,7 +1211,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/web/refresh-groups', requireAuth, async (_req, res) => {
+  app.post('/api/whatsapp/web/refresh-groups', requireAnyRole('admin', 'reservations'), async (_req, res) => {
     try {
       const snapshot = await whatsappWebManager.refreshGroups();
       res.json({ ok: true, ...snapshot });
@@ -1222,7 +1223,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/whatsapp/web/chats', (req, res) => {
+  app.get('/api/whatsapp/web/chats', requireAnyRole('admin', 'sales', 'reservations'), (req, res) => {
     const query = typeof req.query.q === 'string' ? req.query.q : '';
     const filterRaw = typeof req.query.filter === 'string' ? req.query.filter : 'all';
     const filter =
@@ -1235,7 +1236,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/whatsapp/web/chats/:chatKey/messages', (req, res) => {
+  app.get('/api/whatsapp/web/chats/:chatKey/messages', requireAnyRole('admin', 'sales', 'reservations'), (req, res) => {
     const chatKey = String(req.params.chatKey || '').trim();
     if (!/^wa_[a-f0-9]{16}$/.test(chatKey)) {
       return res.status(400).json({ ok: false, error: 'Invalid chatKey format.' });
@@ -1248,7 +1249,7 @@ async function startServer() {
     res.json({ ok: true, chat, messages });
   });
 
-  app.post('/api/whatsapp/web/chats/:chatKey/import', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/chats/:chatKey/import', requireAnyRole('admin', 'sales', 'reservations'), async (req: AuthRequest, res) => {
     try {
       const chatKey = String(req.params.chatKey || '').trim();
       if (!/^wa_[a-f0-9]{16}$/.test(chatKey)) {
@@ -1794,6 +1795,8 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  await seedStagingTenantFixtures();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(

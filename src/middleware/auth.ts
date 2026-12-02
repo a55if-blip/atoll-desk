@@ -3,6 +3,7 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
 import { resolveFirebaseAudience } from '../lib/firebase-config.ts';
+import { isStagingTestAuthEnabled, verifyStagingTestToken } from '../lib/stagingTestAuth.ts';
 
 const EXPECTED_AUDIENCE = resolveFirebaseAudience(process.env);
 
@@ -29,7 +30,18 @@ export const requireAuth = async (
 
   const token = authHeader.split('Bearer ')[1];
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token, true);
+    // Staging uses a separate, short-lived test issuer. It is enabled only on
+    // the exact staging Cloud Run service and never falls back to production
+    // Firebase tokens when enabled. Production continues to verify Firebase
+    // ID tokens and revocation state.
+    const decodedToken = isStagingTestAuthEnabled()
+      ? verifyStagingTestToken(
+          token,
+          process.env.STAGING_TEST_AUTH_SECRET || '',
+          EXPECTED_AUDIENCE,
+          (process.env.STAGING_TEST_REVOKED_JTIS || '').split(',').map((value) => value.trim()).filter(Boolean),
+        )
+      : await adminAuth.verifyIdToken(token, true);
     const audiences = Array.isArray(decodedToken.aud) ? decodedToken.aud : [decodedToken.aud];
     if (!EXPECTED_AUDIENCE || !audiences.includes(EXPECTED_AUDIENCE)) {
       return res.status(401).json({ error: 'Unauthorized: token audience is not accepted.' });
@@ -44,7 +56,7 @@ export const requireAuth = async (
     req.dbUser = dbUser;
     next();
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
+    console.error('Error verifying authenticated request token:', error instanceof Error ? error.message : 'unknown error');
     return res.status(401).json({ error: 'Unauthorized: Please sign in again.' });
   }
 };

@@ -1,29 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# This harness is intentionally pinned to the known staging Cloud Run URL.
-# Never point it at production or a user-supplied arbitrary host.
-readonly STAGING_URL="https://atoll-desk-staging-rhiad5tcea-uw.a.run.app"
-readonly STAGING_HOST="atoll-desk-staging-rhiad5tcea-uw.a.run.app"
+readonly STAGING_URL="https://partner-release-candidate---atoll-desk-staging-rhiad5tcea-uw.a.run.app"
+readonly STAGING_HOST="partner-release-candidate---atoll-desk-staging-rhiad5tcea-uw.a.run.app"
+readonly PROXY_PORT="${STAGING_PROXY_PORT:-18766}"
 
-if [[ "${STAGING_BASE_URL:-}" != "$STAGING_URL" ]]; then
-  echo "Refusing to run: set STAGING_BASE_URL exactly to $STAGING_URL" >&2
+if [[ "${STAGING_BASE_URL:-$STAGING_URL}" != "$STAGING_URL" ]]; then
+  echo "Refusing to run against any origin other than the no-traffic staging candidate." >&2
   exit 2
 fi
-
-required=(STAGING_IAM_TOKEN STAGING_ADMIN_TOKEN STAGING_FINANCE_TOKEN STAGING_SALES_TOKEN STAGING_RESERVATIONS_TOKEN STAGING_AUDITOR_TOKEN STAGING_UNPRIVILEGED_TOKEN STAGING_EXPIRED_TOKEN STAGING_REVOKED_TOKEN STAGING_USER_A_TOKEN STAGING_USER_B_TOKEN STAGING_CHAT_KEY_A STAGING_CHAT_KEY_B)
-missing=()
-for name in "${required[@]}"; do
-  if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
-done
-if (( ${#missing[@]} )); then
-  printf 'Refusing to run authenticated staging acceptance; missing: %s\n' "${missing[*]}" >&2
-  exit 2
-fi
-
+export STAGING_BASE_URL="$STAGING_URL"
 export STAGING_ALLOWED_HOSTS="$STAGING_HOST"
-# The controlled finance-write fixture is intentionally excluded. The suite
-# checks finance read authorization and rejects unauthorized writes only.
-unset STAGING_FINANCE_FIXTURE_JSON
+export STAGING_PLATFORM_HOST="$STAGING_HOST"
+export STAGING_PARTNER_HOST="${STAGING_PARTNER_HOST:-reservationsandsales.staging.atolldesk.xyz}"
+export STAGING_PROXY_URL="${STAGING_PROXY_URL:-http://127.0.0.1:${PROXY_PORT}}"
+export STAGING_IAM_PROXY=true
 
-exec bun test tests/staging-authorization.test.ts
+# The proxy obtains Cloud Run IAM authorization without replacing the app's
+# Authorization header, so the suite can exercise the staging test issuer.
+gcloud run services proxy atoll-desk-staging \
+  --project=maldivesagent-72de7-492913 --region=us-west1 \
+  --tag=partner-release-candidate --port="$PROXY_PORT" >/tmp/atoll-staging-proxy.log 2>&1 &
+proxy_pid=$!
+cleanup() { kill "$proxy_pid" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+for _ in $(seq 1 30); do
+  if node -e 'fetch(process.env.STAGING_PROXY_URL + "/").then(()=>process.exit(0)).catch(()=>process.exit(1))' >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+
+node scripts/run-staging-authorization.mjs
