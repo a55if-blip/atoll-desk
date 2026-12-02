@@ -16,3 +16,5 @@ private-data/*
 .atoll-desk-login.txt
 .env.proxy
 .env.app
+
+.worktrees/
