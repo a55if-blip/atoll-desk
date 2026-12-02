@@ -35,7 +35,10 @@ if (stagingCandidate.protocol !== 'https:' || productionCandidate.protocol !== '
 
 const appName = 'atoll-desk-real-firebase-isolation-check';
 const app = getApps().find((candidate) => candidate.name === appName)
-  || initializeApp({ projectId: stagingProjectId }, appName);
+  || initializeApp({
+    projectId: stagingProjectId,
+    serviceAccountId: process.env.STAGING_SIGNING_SERVICE_ACCOUNT,
+  }, appName);
 const auth = getAuth(app);
 const user = await auth.getUserByEmail(process.env.STAGING_FIREBASE_TEST_EMAIL);
 if (user.disabled || !user.emailVerified) {
