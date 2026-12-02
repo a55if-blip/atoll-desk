@@ -15,7 +15,7 @@
 - PostgreSQL archive entries: 97; source public tables: 18.
 - Independently downloaded the current GCS object to a mode-0600 file, matched the SHA-256, restored it with PostgreSQL 18.7, and verified 18 public tables and 24 restored database objects. No customer row contents were printed.
 - The temporary restore database was dropped, the temporary PostgreSQL 18 server was stopped, and the local dump was removed after verification; the existing local PostgreSQL cluster was left intact.
-- Production recovery revision `atoll-desk-00056-pav` is Ready and tagged for verification; one-shot export flag has been removed from the service template.
+- Production recovery revision `atoll-desk-00056-pav` completed the isolated restore verification; final attestation revision `atoll-desk-00058-geq` is Ready and tagged `production-recovery-verified`; one-shot export flag has been removed from the service template.
 - Production traffic remains 100% on `atoll-desk-00031-44q`; the recovery revision receives 0% production traffic.
 
 ## Identity isolation — project and synthetic test suite verified
@@ -26,19 +26,31 @@
 - The staging runtime service account has Firebase Auth viewer access only on `dddd-ace72`; the production runtime service account has it only on `maldives-live-6424`.
 - Secret Manager access is environment-scoped: the staging runtime can read only the staging SQL password secret, and the production runtime can read only the production SQL password secret.
 - Production revision explicitly records `ATOLL_STAGING_SYNTHETIC_AUTH_DISABLED_IN_PROD=true` and `ATOLL_STAGING_SYNTHETIC_USERS_ABSENT_FROM_PROD=true`.
-- Staging revision `atoll-desk-staging-00021-wey` is Ready with Firebase project/audience `dddd-ace72` and synthetic audience `atoll-desk-staging`.
+- Staging revision `atoll-desk-staging-00023-toj` is Ready with Firebase project/audience `dddd-ace72`, synthetic audience `atoll-desk-staging`, and the final real-token cross-project attestation.
 - Staging acceptance attestation: 11 passed, 0 skipped, recorded at `2026-12-02T10:22:50Z`. Coverage includes role access, revocation, cross-user access, tenant confinement, finance authorization, and client-side role-escalation rejection.
 - The staging candidate remains tagged/no-traffic; the existing staging service traffic was not shifted.
 
-## Remaining identity proof before this layer can be marked ready
+## Final real-Firebase cross-project proof — passed
 
-- The readiness implementation requires a real Firebase ID token minted by the staging Auth project to succeed on staging and fail on production.
-- The real-token check uses IAM-backed signing through the existing dedicated staging runtime service account. It does not grant new IAM permissions, create users, or write to production; the short-lived token remains in memory only.
-- Until that cross-project token check passes and the readiness attestation is populated, the identity-isolation readiness state must remain incomplete.
+- At `2026-12-02T11:15:58Z`, a short-lived Firebase ID token was minted for a synthetic identity in the dedicated staging Auth project `dddd-ace72`.
+- Firebase Admin verified the token with revocation checking enabled. The same token was accepted by the staging candidate (`/api/me` HTTP 200) and rejected by the production candidate (`/api/me` HTTP 401).
+- The test used the existing dedicated staging runtime identity and existing Firebase signing permission. No new IAM grant was added, no production identity was created or modified, and no production data was written.
+- The temporary staging test identity was deleted immediately after the check. The token remained in memory and was not printed or persisted.
+- The real-token acceptance and production-rejection results and timestamps are recorded in both candidate revisions.
 
-## Release controls
+## Final readiness attestation — passed
 
-- Production candidate image: `sha256:23775ca2cea314dceda050e9b210d4dadbe49f6cf31c3b1242b572b259b8939c`.
-- Staging candidate image: `sha256:575be09c98c50dbe923e21cce51639301ad769a47cbd56264350398f816fc2ab`.
-- Local verification: build passed; 190 tests passed; lint passed; `git diff --check` passed.
-- No PR merge, DNS update, database migration, or production traffic change was performed.
+- Production readiness revision: `atoll-desk-00058-geq`, Ready, image `sha256:23775ca2cea314dceda050e9b210d4dadbe49f6cf31c3b1242b572b259b8939c`.
+- Staging readiness revision: `atoll-desk-staging-00023-toj`, Ready, image `sha256:575be09c98c50dbe923e21cce51639301ad769a47cbd56264350398f816fc2ab`.
+- The same pure readiness evaluator was run against the exact environment of each deployed revision using the corresponding Cloud Run server clock. Production returned `production-recovery=passed` and `firebase-identity-isolation=passed`; staging returned `firebase-identity-isolation=passed` (production recovery is intentionally evaluated only on the production service).
+- All required identity-evidence fields were present on both candidate revisions. The checks verified the 9-identity inventory, project and audience separation, runtime Firebase IAM isolation, SQL-secret IAM isolation, 11/11 staging authorization acceptance, and real-token cross-project rejection.
+- Production traffic remains 100% on `atoll-desk-00031-44q`; candidate revision `00058-geq` receives 0% traffic. Staging traffic remains 100% on `atoll-desk-staging-00003-qjw`; candidate revision `00023-toj` receives 0% traffic.
+
+## Final verification and release controls
+
+- Focused readiness suite: 14 passed, 0 failed, 0 skipped.
+- Full local suite: 192 passed, 0 failed, 10 staging-only checks skipped by design; the deployed staging authorization suite is separately attested at 11 passed, 0 skipped.
+- Vite production build passed; TypeScript lint passed; `git diff --check` passed. Vite emitted only the existing large 3D chunk advisory.
+- Production recovery dump SHA-256 and restore SHA-256 match; the archive contains 97 entries and the isolated PostgreSQL 18 restore verified 18 public tables and 24 restored database objects.
+- No PR merge, DNS update, database migration, customer messaging, production finance write, or production traffic shift was performed.
+- **Recovery and identity-isolation layer: COMPLETE.** It is ready as a prerequisite for the next controlled release gate; this does not certify the separate tenant-migration, partner-domain, portfolio, or integration launch gates.

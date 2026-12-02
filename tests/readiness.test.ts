@@ -228,3 +228,33 @@ test('identity isolation readiness stays unconfigured without fresh real Firebas
   const checks = buildReadinessChecks({ tables: new Set(), env, databaseOk: true, nowMs: EVIDENCE_NOW });
   assert.equal(checks.find((item) => item.id === 'firebase-identity-isolation')?.status, 'not_configured');
 });
+
+
+test('production recovery and identity readiness pass with the final real Firebase cross-project attestation', () => {
+  const env: ReadinessEnvironment = {
+    ...RECOVERY_EVIDENCE,
+    ...IDENTITY_EVIDENCE,
+    K_SERVICE: 'atoll-desk',
+    FIREBASE_PROJECT_ID: 'maldives-live-6424',
+    FIREBASE_AUDIENCE: 'maldives-live-6424',
+    ATOLL_STAGING_FIREBASE_IAM_ISOLATION_RESULT: 'passed',
+    ATOLL_STAGING_FIREBASE_IAM_ISOLATION_AT: '2026-12-02T10:39:27Z',
+    ATOLL_STAGING_SQL_SECRET_IAM_ISOLATION_RESULT: 'passed',
+    ATOLL_STAGING_SQL_SECRET_IAM_ISOLATION_AT: '2026-12-02T10:39:27Z',
+    ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_RESULT: 'passed',
+    ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_AT: '2026-12-02T11:15:58Z',
+    ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_RESULT: 'passed',
+    ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_AT: '2026-12-02T11:15:58Z',
+  };
+  const checks = buildReadinessChecks({
+    tables: new Set(),
+    env,
+    databaseOk: true,
+    nowMs: Date.parse('2026-12-02T11:16:30Z'),
+  });
+  assert.equal(checks.find((item) => item.id === 'production-recovery')?.status, 'passed');
+  assert.equal(checks.find((item) => item.id === 'firebase-identity-isolation')?.status, 'passed');
+  const output = JSON.stringify(checks);
+  assert.equal(output.includes(RECOVERY_HASH), false);
+  assert.equal(output.includes('synthetic-test-only-secret'), false);
+});

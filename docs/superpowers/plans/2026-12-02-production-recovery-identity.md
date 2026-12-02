@@ -36,7 +36,7 @@
 - [x] Diagnose the HMAC mismatch using fingerprints only; never log the key or JWT.
 - [x] Verify nine synthetic identities exist only in the dedicated staging Firebase project.
 - [x] Run role, revocation, cross-user, tenant-boundary, finance-boundary, and privilege-escalation acceptance tests (11/11 passed; zero skipped).
-- [ ] Verify a real staging Firebase ID token is accepted by staging and rejected by production (temporary signing-permission review is pending).
+- [x] Verify a real staging Firebase ID token is accepted by staging and rejected by production (2026-12-02T11:15:58Z; staging HTTP 200, production HTTP 401; temporary staging identity deleted).
 
 ### Task 2: Production recovery point
 **Files:** `src/server/recoveryExport.ts`, `server.ts`, `Dockerfile`, build configuration.
@@ -52,8 +52,8 @@
 **Files:** `src/server/readiness.ts`, tests, `docs/superpowers/plans/2026-12-02-production-recovery-identity-progress.md`.
 
 - [x] Add secret-safe readiness checks for verified recovery and Firebase identity isolation.
-- [x] Run full build, lint, tests, and staging acceptance suite (190 local tests passed; 11 deployed staging checks passed with zero skips).
+- [x] Run full build, lint, tests, and staging acceptance suite (192 local tests passed; 11 deployed staging checks passed with zero skips; 10 staging-only checks remain skipped in the local unit suite and are covered by the deployed acceptance run).
 - [x] Verify production remains on the existing revision at 100% traffic and no schema/DNS changes occurred.
-- [ ] Verify real Firebase cross-project token evidence and populate the final readiness attestation.
+- [x] Verify real Firebase cross-project token evidence and populate the final readiness attestation (staging 200 / production 401; readiness evaluator passed on production revision `00058-geq` and identity readiness passed on staging revision `00023-toj`).
 - [ ] Update the release PR with exact evidence and remaining unrelated launch dependencies.
 - [ ] Complete a separate self-review before marking this layer ready.
