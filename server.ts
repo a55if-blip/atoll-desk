@@ -76,6 +76,7 @@ import { isPhoneCountryConsistent, normalizeEmailForMatch, normalizePhoneForMatc
 import { syncMinistryCatalog } from './src/server/ministryCatalogSync.ts';
 import { buildReadinessChecks } from './src/server/readiness.ts';
 import { seedStagingTenantFixtures } from './src/server/stagingFixtures.ts';
+import { runProductionRecoveryExportOnStart } from './src/server/recoveryExport.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1797,6 +1798,7 @@ async function startServer() {
   }
 
   await seedStagingTenantFixtures();
+  await runProductionRecoveryExportOnStart();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(

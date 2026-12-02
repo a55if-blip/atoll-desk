@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 const baseUrl = process.env.STAGING_BASE_URL || 'https://partner-release-candidate---atoll-desk-staging-rhiad5tcea-uw.a.run.app';
@@ -12,12 +12,23 @@ const origin = new URL(baseUrl);
 if (origin.protocol !== 'https:' || !origin.hostname.includes('atoll-desk-staging') || origin.hostname.includes('atolldesk.xyz')) {
   throw new Error(`Refusing unsafe staging origin: ${origin.host}`);
 }
-const now = Math.floor(Date.now() / 1000);
+// The authorized Mac may have a clock offset from Cloud Run. Issue test JWTs
+// against the candidate's HTTP Date header so expiry checks use the verifier's clock.
+const clockResponse = await fetch(`${proxyUrl}/`);
+const serverDate = clockResponse.headers.get('date');
+const serverNowMs = serverDate ? Date.parse(serverDate) : Number.NaN;
+if (!clockResponse.ok || !Number.isFinite(serverNowMs)) {
+  throw new Error('Could not obtain a trusted staging server clock for test-token issuance.');
+}
+const now = Math.floor(serverNowMs / 1000);
+const localClockSkewSeconds = Math.round((Date.now() - serverNowMs) / 1000);
+console.log('[STAGING_TEST_CLOCK]', JSON.stringify({ serverDate, localClockSkewSeconds }));
+const testAudience = process.env.STAGING_TEST_AUTH_AUDIENCE || 'atoll-desk-staging';
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 function token(uid, email, roles = [], options = {}) {
   const header = b64({ alg: 'HS256', typ: 'JWT' });
   const payload = b64({
-    iss: 'atoll-desk-staging-test', aud: 'atoll-desk-staging',
+    iss: 'atoll-desk-staging-test', aud: testAudience,
     sub: uid, uid, email, email_verified: true,
     iat: options.iat ?? now, auth_time: options.iat ?? now,
     exp: options.exp ?? now + 600, jti: options.jti ?? randomUUID(),
@@ -27,6 +38,17 @@ function token(uid, email, roles = [], options = {}) {
   const signature = createHmac('sha256', secret).update(`${header}.${payload}`).digest('base64url');
   return `${header}.${payload}.${signature}`;
 }
+
+const diagnosticToken = token('atoll-staging-diagnostic', 'staging-diagnostic@example.com');
+const [diagnosticHeader, diagnosticPayload, diagnosticSignature] = diagnosticToken.split('.');
+const fingerprint = (value) => createHash('sha256').update(value).digest('hex').slice(0, 16);
+console.log('[STAGING_TEST_AUTH_FIXTURE]', JSON.stringify({
+  keyFingerprint: fingerprint(secret),
+  signingInputFingerprint: fingerprint(`${diagnosticHeader}.${diagnosticPayload}`),
+  signatureFingerprint: fingerprint(Buffer.from(diagnosticSignature, 'base64url')),
+  tokenBytes: Buffer.byteLength(diagnosticToken),
+  audience: testAudience,
+}));
 
 const env = {
   ...process.env,
@@ -50,6 +72,10 @@ const env = {
   STAGING_CHAT_KEY_A: 'wa_aaaaaaaaaaaaaaaa',
   STAGING_CHAT_KEY_B: 'wa_bbbbbbbbbbbbbbbb',
 };
+
+if (process.env.STAGING_FIXTURE_FILE) {
+  env.STAGING_FINANCE_FIXTURE_JSON = readFileSync(process.env.STAGING_FIXTURE_FILE, 'utf8');
+}
 
 const result = spawnSync('bun', ['test', 'tests/staging-authorization.test.ts'], {
   cwd: process.cwd(), env, stdio: 'inherit',

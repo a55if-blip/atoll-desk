@@ -52,12 +52,186 @@ function configuredStatus(configured: boolean, detail: string, action: string): 
   return configured ? 'needs_owner' : 'not_configured';
 }
 
+const SHA256_HEX = /^[a-f0-9]{64}$/i;
+const POSITIVE_INTEGER = /^[1-9]\d*$/;
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+function isFreshTimestamp(value: string | undefined, nowMs: number, maxAgeMs: number): boolean {
+  const timestamp = Date.parse(value || '');
+  return Number.isFinite(timestamp)
+    && timestamp <= nowMs + MAX_CLOCK_SKEW_MS
+    && nowMs - timestamp <= maxAgeMs;
+}
+
+function evaluateProductionRecovery(env: ReadinessEnvironment, nowMs: number): Pick<ReadinessCheck, 'status' | 'detail' | 'action'> {
+  if (env.K_SERVICE !== 'atoll-desk') {
+    return {
+      status: 'not_configured',
+      detail: 'Production recovery evidence is evaluated on the production service only.',
+      action: 'Verify the production recovery point and restore rehearsal on the production service.',
+    };
+  }
+
+  const required = [
+    'ATOLL_RECOVERY_VERIFIED_AT',
+    'ATOLL_RECOVERY_RESTORE_VERIFIED_AT',
+    'ATOLL_RECOVERY_VERIFIED_SHA256',
+    'ATOLL_RECOVERY_RESTORE_VERIFIED_SHA256',
+    'ATOLL_RECOVERY_VERIFIED_GENERATION',
+    'ATOLL_RECOVERY_MANIFEST_GENERATION',
+    'ATOLL_RECOVERY_ARCHIVE_ENTRIES',
+    'ATOLL_RECOVERY_RESTORED_TABLE_COUNT',
+    'ATOLL_RECOVERY_VERIFICATION_METHOD',
+  ];
+  if (!hasAll(env, required)) {
+    return {
+      status: 'not_configured',
+      detail: 'A current backup and isolated restore attestation has not been configured.',
+      action: 'Create a private PostgreSQL logical backup, verify its checksum and object generations, and restore it into an isolated PostgreSQL 18 database.',
+    };
+  }
+
+  const maxAgeHours = Number(env.ATOLL_RECOVERY_MAX_AGE_HOURS || '24');
+  const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
+  const backupAt = Date.parse(env.ATOLL_RECOVERY_VERIFIED_AT || '');
+  const restoreAt = Date.parse(env.ATOLL_RECOVERY_RESTORE_VERIFIED_AT || '');
+  const backupHash = (env.ATOLL_RECOVERY_VERIFIED_SHA256 || '').toLowerCase();
+  const restoreHash = (env.ATOLL_RECOVERY_RESTORE_VERIFIED_SHA256 || '').toLowerCase();
+  const generationsValid = POSITIVE_INTEGER.test(env.ATOLL_RECOVERY_VERIFIED_GENERATION || '')
+    && POSITIVE_INTEGER.test(env.ATOLL_RECOVERY_MANIFEST_GENERATION || '');
+  const archiveEntries = Number(env.ATOLL_RECOVERY_ARCHIVE_ENTRIES);
+  const restoredTables = Number(env.ATOLL_RECOVERY_RESTORED_TABLE_COUNT);
+  const verified = Number.isFinite(maxAgeHours)
+    && maxAgeHours > 0
+    && maxAgeHours <= 168
+    && Number.isFinite(backupAt)
+    && Number.isFinite(restoreAt)
+    && backupAt <= restoreAt
+    && backupAt <= nowMs + MAX_CLOCK_SKEW_MS
+    && restoreAt <= nowMs + MAX_CLOCK_SKEW_MS
+    && nowMs - backupAt <= maxAgeMs
+    && nowMs - restoreAt <= maxAgeMs
+    && SHA256_HEX.test(backupHash)
+    && backupHash === restoreHash
+    && generationsValid
+    && Number.isInteger(archiveEntries) && archiveEntries > 0
+    && Number.isInteger(restoredTables) && restoredTables > 0
+    && ['authorized-mac-postgres18-restore', 'cloud-build-postgres18-restore'].includes(env.ATOLL_RECOVERY_VERIFICATION_METHOD || '');
+
+  return verified
+    ? {
+        status: 'passed',
+        detail: 'A private PostgreSQL logical archive is generation-pinned, SHA-256 verified and successfully restored into an isolated PostgreSQL 18 database. The restore contained ' + restoredTables + ' public tables. Managed Cloud SQL point-in-time recovery is not available on the current Developer edition.',
+        action: 'Repeat the logical backup and isolated restore verification within ' + maxAgeHours + ' hours. Managed point-in-time recovery requires a supported Cloud SQL edition.',
+      }
+    : {
+        status: 'blocked',
+        detail: 'The production recovery attestation is stale, incomplete, mismatched or invalid.',
+        action: 'Refresh the private logical backup, verify both object generations and matching SHA-256 values, then repeat the isolated PostgreSQL 18 restore.',
+      };
+}
+
+function evaluateFirebaseIdentityIsolation(env: ReadinessEnvironment, nowMs: number): Pick<ReadinessCheck, 'status' | 'detail' | 'action'> {
+  const serviceName = env.K_SERVICE;
+  if (serviceName !== 'atoll-desk' && serviceName !== 'atoll-desk-staging') {
+    return {
+      status: 'not_configured',
+      detail: 'Firebase identity isolation is evaluated on the production and staging Cloud Run services.',
+      action: 'Verify the production and staging Firebase projects and audiences independently.',
+    };
+  }
+
+  const requiredAudit = [
+    'ATOLL_STAGING_FIREBASE_PROJECT_ID',
+    'ATOLL_PRODUCTION_FIREBASE_PROJECT_ID',
+    'ATOLL_STAGING_SYNTHETIC_AUTH_DISABLED_IN_PROD',
+    'ATOLL_STAGING_SYNTHETIC_USERS_ABSENT_FROM_PROD',
+    'ATOLL_STAGING_IDENTITY_COUNT',
+    'ATOLL_STAGING_IDENTITY_AUDIT_RESULT',
+    'ATOLL_STAGING_IDENTITY_AUDIT_AT',
+    'ATOLL_STAGING_AUTH_ACCEPTANCE_RESULT',
+    'ATOLL_STAGING_AUTH_ACCEPTANCE_AT',
+    'ATOLL_STAGING_AUTH_ACCEPTANCE_PASSED_COUNT',
+    'ATOLL_STAGING_AUTH_ACCEPTANCE_SKIPPED_COUNT',
+    'ATOLL_STAGING_AUTH_ACCEPTANCE_SKIPPED_REASON',
+    'ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_RESULT',
+    'ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_AT',
+    'ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_RESULT',
+    'ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_AT',
+  ];
+  if (!hasAll(env, requiredAudit)) {
+    return {
+      status: 'not_configured',
+      detail: 'The cross-project identity audit and staging authorization acceptance evidence are incomplete.',
+      action: 'Verify that the staging-only HMAC verifier is absent from production, then rerun the staging authorization acceptance suite.',
+    };
+  }
+
+  const auditFresh = isFreshTimestamp(env.ATOLL_STAGING_IDENTITY_AUDIT_AT, nowMs, 24 * 60 * 60 * 1000);
+  const acceptanceFresh = isFreshTimestamp(env.ATOLL_STAGING_AUTH_ACCEPTANCE_AT, nowMs, 24 * 60 * 60 * 1000);
+  const commonAuditPassed =
+    env.ATOLL_STAGING_FIREBASE_PROJECT_ID === 'dddd-ace72' &&
+    env.ATOLL_PRODUCTION_FIREBASE_PROJECT_ID === 'maldives-live-6424' &&
+    env.ATOLL_STAGING_SYNTHETIC_AUTH_DISABLED_IN_PROD === 'true' &&
+    env.ATOLL_STAGING_SYNTHETIC_USERS_ABSENT_FROM_PROD === 'true' &&
+    env.ATOLL_STAGING_IDENTITY_COUNT === '9' &&
+    env.ATOLL_STAGING_IDENTITY_AUDIT_RESULT === 'passed' &&
+    env.ATOLL_STAGING_AUTH_ACCEPTANCE_RESULT === 'passed' &&
+    env.ATOLL_STAGING_AUTH_ACCEPTANCE_PASSED_COUNT === '11' &&
+    env.ATOLL_STAGING_AUTH_ACCEPTANCE_SKIPPED_COUNT === '0' &&
+    env.ATOLL_STAGING_AUTH_ACCEPTANCE_SKIPPED_REASON === 'none' &&
+    env.ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_RESULT === 'passed' &&
+    env.ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_RESULT === 'passed' &&
+    auditFresh &&
+    acceptanceFresh &&
+    isFreshTimestamp(env.ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_AT, nowMs, 24 * 60 * 60 * 1000) &&
+    isFreshTimestamp(env.ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_AT, nowMs, 24 * 60 * 60 * 1000);
+
+  const firebaseProject = env.FIREBASE_PROJECT_ID?.trim();
+  const firebaseAudience = env.FIREBASE_AUDIENCE?.trim();
+  const stagingTestEnabled = env.STAGING_TEST_AUTH_ENABLED === 'true';
+  const stagingTestSecretPresent = Boolean(env.STAGING_TEST_AUTH_SECRET?.trim());
+  const stagingTestAudience = env.STAGING_TEST_AUTH_AUDIENCE?.trim();
+
+  const productionSafe = serviceName === 'atoll-desk'
+    && firebaseProject === 'maldives-live-6424'
+    && firebaseAudience === 'maldives-live-6424'
+    && !stagingTestEnabled
+    && !stagingTestSecretPresent;
+  const stagingSafe = serviceName === 'atoll-desk-staging'
+    && firebaseProject === 'dddd-ace72'
+    && firebaseAudience === 'dddd-ace72'
+    && stagingTestEnabled
+    && stagingTestSecretPresent
+    && stagingTestAudience === 'atoll-desk-staging';
+
+  if (commonAuditPassed && (productionSafe || stagingSafe)) {
+    return {
+      status: 'passed',
+      detail: productionSafe
+        ? 'Production Firebase Auth is pinned to maldives-live-6424. Nine synthetic staging identities are absent from production, the staging-only verifier is disabled in production, and real staging Firebase tokens are accepted only by staging and rejected by production. All 11 role/tenant authorization checks passed, including the controlled synthetic finance-write fixture.'
+        : 'Staging Firebase Auth is pinned to dddd-ace72. Nine synthetic staging identities are absent from production, the staging-only verifier is enabled only on this staging service, and real Firebase token verification is isolated from production. All 11 role/tenant authorization checks passed, including the controlled synthetic finance-write fixture.',
+      action: 'Keep the Firebase project IDs and audiences distinct; verify real staging Firebase tokens are rejected by production, and rerun the identity audit and staging authorization suite for each release.',
+    };
+  }
+
+  return {
+    status: 'blocked',
+    detail: 'Firebase project/audience configuration, staging-only token verifier boundaries, or recent identity acceptance evidence does not satisfy the isolation policy.',
+    action: 'Keep production on maldives-live-6424 with staging test authentication disabled; keep staging on dddd-ace72, verify real Firebase token acceptance/rejection, and rerun the 11-check authorization suite.',
+  };
+}
+
 /** Pure, secret-safe readiness evaluation. Never returns environment values. */
 export function buildReadinessChecks(input: {
   tables: Set<string>;
   env: ReadinessEnvironment;
   databaseOk: boolean;
+  nowMs?: number;
 }): ReadinessCheck[] {
+  const nowMs = input.nowMs ?? Date.now();
+  const productionRecovery = evaluateProductionRecovery(input.env, nowMs);
+  const identityIsolation = evaluateFirebaseIdentityIsolation(input.env, nowMs);
   const coreMissing = missingTables(input.tables, CORE_TABLES);
   const tenantMissing = missingTables(input.tables, TENANT_TABLES);
   const contactKeys = hasAll(input.env, [
@@ -96,6 +270,18 @@ export function buildReadinessChecks(input: {
       status: input.databaseOk ? 'passed' : 'blocked',
       detail: input.databaseOk ? 'The application connected to PostgreSQL for this check.' : 'The application could not verify a PostgreSQL connection.',
       action: input.databaseOk ? 'No action required.' : 'Restore the approved PostgreSQL connection and retry this check.',
+    },
+    {
+      id: 'production-recovery',
+      category: 'security',
+      title: 'Verified production recovery point and restore',
+      ...productionRecovery,
+    },
+    {
+      id: 'firebase-identity-isolation',
+      category: 'security',
+      title: 'Firebase identity isolation',
+      ...identityIsolation,
     },
     {
       id: 'core-schema',

@@ -34,6 +34,27 @@ export function normalizeRequestHostname(host: string): string | null {
   return candidate;
 }
 
+/**
+ * Resolve a tenant host normally from Host. A test-only override is accepted
+ * only by the exact staging service, only when explicitly enabled, and only
+ * for the configured synthetic partner host. Production never trusts it.
+ */
+export function resolveTenantRequestHostname(input: {
+  hostHeader: string;
+  stagingTestHostHeader?: string;
+  serviceName?: string;
+  stagingTestHostHeaderEnabled?: string;
+  configuredPartnerHost?: string;
+}): string | null {
+  const primary = normalizeRequestHostname(input.hostHeader);
+  if (input.serviceName !== 'atoll-desk-staging' || input.stagingTestHostHeaderEnabled !== 'true') {
+    return primary;
+  }
+  const override = normalizeRequestHostname(input.stagingTestHostHeader || '');
+  const configuredPartner = normalizeRequestHostname(input.configuredPartnerHost || '');
+  return override && configuredPartner && override === configuredPartner ? override : primary;
+}
+
 export function isLocalhostApiBypassAllowed(
   hostname: string | null,
   nodeEnv: string | undefined,

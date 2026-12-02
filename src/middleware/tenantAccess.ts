@@ -4,7 +4,7 @@ import type { AuthRequest } from './auth.ts';
 import { db, withTransientDbRetry } from '../db/index.ts';
 import { tenantMemberships } from '../db/schema.ts';
 import { findTenantDomainByHostname } from '../db/tenantRepository.ts';
-import { canUsePlatformSchemaBootstrapFallback, normalizeRequestHostname, resolveTenantAccess, type TenantRole } from '../server/tenantPolicy.ts';
+import { canUsePlatformSchemaBootstrapFallback, normalizeRequestHostname, resolveTenantAccess, resolveTenantRequestHostname, type TenantRole } from '../server/tenantPolicy.ts';
 
 declare module './auth.ts' {
   interface AuthRequest {
@@ -30,7 +30,13 @@ export async function requireTenantAccess(req: AuthRequest, res: Response, next:
   if (!email || !emailVerified) {
     return res.status(403).json({ error: 'A verified account is required for this workspace.' });
   }
-  const hostname = normalizeRequestHostname(String(req.headers.host || ''));
+  const hostname = resolveTenantRequestHostname({
+    hostHeader: String(req.headers.host || ''),
+    stagingTestHostHeader: String(req.headers['x-staging-test-host'] || ''),
+    serviceName: process.env.K_SERVICE,
+    stagingTestHostHeaderEnabled: process.env.STAGING_TEST_HOST_HEADER_ENABLED,
+    configuredPartnerHost: process.env.STAGING_PARTNER_HOST,
+  });
   if (!hostname) return res.status(404).json({ error: 'Workspace domain is not recognized.' });
 
   try {

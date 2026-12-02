@@ -61,8 +61,8 @@ async function call(
   // receive the Firebase ID token in Authorization for its own auth layer.
   const iamToken = process.env.STAGING_IAM_TOKEN;
   if (iamToken) headers["X-Serverless-Authorization"] = `Bearer ${iamToken}`;
-  if (host) headers.Host = host;
-  else if (origin) headers.Host = origin.hostname;
+  if (host) headers['X-Staging-Test-Host'] = host;
+  if (origin) headers.Host = origin.hostname;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(`${REQUEST_BASE}${path}`, {
     method,
@@ -104,7 +104,7 @@ test(
 
 test(
   "C1 valid tokens grant only role-appropriate access",
-  { skip: !enabled || ![tokens.admin, tokens.finance, tokens.sales, tokens.reservations, tokens.auditor, tokens.unprivileged].every(Boolean) },
+  { skip: !enabled || ![tokens.admin, tokens.finance, tokens.sales, tokens.reservations, tokens.auditor, tokens.unprivileged].every(Boolean), timeout: 15000 },
   async () => {
     requireTokens([
       "admin",
@@ -241,6 +241,21 @@ test(
       fixture,
     );
     assert.equal(res.status, 201, "authorized finance write failed");
+    const journalId = (res.body as { journalId?: string } | undefined)?.journalId;
+    assert.ok(journalId, "authorized finance write returned no journal ID");
+
+    // Keep the staging ledger net-zero and auditable after the positive write test.
+    const reversal = await call(
+      `/api/finance/journals/${encodeURIComponent(journalId)}/reverse`,
+      tokens.finance,
+      "POST",
+      {},
+    );
+    assert.equal(reversal.status, 201, "controlled staging journal reversal failed");
+    assert.ok(
+      (reversal.body as { reversalId?: string } | undefined)?.reversalId,
+      "controlled staging journal reversal returned no reversal ID",
+    );
   },
 );
 
@@ -313,7 +328,7 @@ test(
     assert.equal(platform.status, 200, "platform admin could not enter platform workspace");
     assert.equal((platform.body as any)?.tenant?.type, "platform");
     const partner = await call("/api/tenant/context", tokens.partnerAdmin, "GET", undefined, partnerHost);
-    assert.equal(partner.status, 200, "partner admin could not enter partner workspace");
+    assert.equal(partner.status, 200, `partner admin could not enter partner workspace: ${JSON.stringify(partner.body)}`);
     assert.equal((partner.body as any)?.tenant?.type, "partner");
     assert.equal((partner.body as any)?.tenant?.slug, "reservationsandsales-staging");
     assert.equal((await call("/api/partner/dashboard", tokens.partnerAdmin, "GET", undefined, partnerHost)).status, 200);

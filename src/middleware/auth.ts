@@ -3,7 +3,7 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
 import { resolveFirebaseAudience } from '../lib/firebase-config.ts';
-import { isStagingTestAuthEnabled, verifyStagingTestToken } from '../lib/stagingTestAuth.ts';
+import { shouldUseStagingTestAuth, verifyStagingTestToken } from '../lib/stagingTestAuth.ts';
 
 const EXPECTED_AUDIENCE = resolveFirebaseAudience(process.env);
 
@@ -30,20 +30,27 @@ export const requireAuth = async (
 
   const token = authHeader.split('Bearer ')[1];
   try {
-    // Staging uses a separate, short-lived test issuer. It is enabled only on
-    // the exact staging Cloud Run service and never falls back to production
-    // Firebase tokens when enabled. Production continues to verify Firebase
-    // ID tokens and revocation state.
-    const decodedToken = isStagingTestAuthEnabled()
+    // Only the dedicated synthetic issuer is routed to the HMAC verifier on
+    // the exact staging service. Real staging Firebase ID tokens still pass
+    // through Firebase Admin with revocation checks against the isolated project.
+    const useStagingTestAuth = shouldUseStagingTestAuth(
+      token,
+      process.env.K_SERVICE,
+      process.env.STAGING_TEST_AUTH_ENABLED,
+    );
+    const expectedAudience = useStagingTestAuth
+      ? (process.env.STAGING_TEST_AUTH_AUDIENCE || 'atoll-desk-staging')
+      : EXPECTED_AUDIENCE;
+    const decodedToken = useStagingTestAuth
       ? verifyStagingTestToken(
           token,
           process.env.STAGING_TEST_AUTH_SECRET || '',
-          EXPECTED_AUDIENCE,
+          expectedAudience,
           (process.env.STAGING_TEST_REVOKED_JTIS || '').split(',').map((value) => value.trim()).filter(Boolean),
         )
       : await adminAuth.verifyIdToken(token, true);
     const audiences = Array.isArray(decodedToken.aud) ? decodedToken.aud : [decodedToken.aud];
-    if (!EXPECTED_AUDIENCE || !audiences.includes(EXPECTED_AUDIENCE)) {
+    if (!expectedAudience || !audiences.includes(expectedAudience)) {
       return res.status(401).json({ error: 'Unauthorized: token audience is not accepted.' });
     }
     req.user = decodedToken;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
-import { isStagingTestAuthEnabled, verifyStagingTestToken } from '../src/lib/stagingTestAuth.ts';
+import { isStagingTestAuthEnabled, shouldUseStagingTestAuth, verifyStagingTestToken } from '../src/lib/stagingTestAuth.ts';
 
 const secret = 'local-unit-test-secret-that-is-longer-than-thirty-two-bytes';
 const audience = 'atoll-desk-staging';
@@ -26,6 +26,11 @@ test('staging test token verifier accepts a correctly signed, short-lived fixtur
   assert.equal(decoded.email_verified, true);
 });
 
+test('staging test token verifier trims Secret Manager newline characters', () => {
+  const decoded = verifyStagingTestToken(sign(), `${secret}\n`, audience, [], now);
+  assert.equal(decoded.uid, 'staging-user');
+});
+
 test('staging test token verifier rejects expired tokens', () => {
   assert.throws(() => verifyStagingTestToken(sign({ iat: now - 660, exp: now - 60 }), secret, audience, [], now));
 });
@@ -39,6 +44,16 @@ test('staging test token verifier rejects wrong issuer, audience and signature',
   assert.throws(() => verifyStagingTestToken(sign({ aud: 'production' }), secret, audience, [], now));
   const token = sign();
   assert.throws(() => verifyStagingTestToken(`${token.slice(0, -1)}x`, secret, audience, [], now));
+});
+
+test('only the dedicated synthetic issuer is routed to staging test-token verification', () => {
+  const stagingToken = sign();
+  const firebaseToken = sign({ iss: 'https://securetoken.google.com/dddd-ace72', aud: 'dddd-ace72' });
+  assert.equal(shouldUseStagingTestAuth(stagingToken, 'atoll-desk-staging', 'true'), true);
+  assert.equal(shouldUseStagingTestAuth(firebaseToken, 'atoll-desk-staging', 'true'), false);
+  assert.equal(shouldUseStagingTestAuth(stagingToken, 'atoll-desk', 'true'), false);
+  assert.equal(shouldUseStagingTestAuth(stagingToken, 'atoll-desk-staging', 'false'), false);
+  assert.equal(shouldUseStagingTestAuth('not.a.token', 'atoll-desk-staging', 'true'), false);
 });
 
 test('staging test authentication is enabled only for the exact staging Cloud Run service', () => {

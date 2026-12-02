@@ -215,7 +215,18 @@ test("Firebase audience is explicitly validated against deployment configuration
   );
   assert.match(configSrc, /FIREBASE_AUDIENCE/);
   assert.match(authSrc, /resolveFirebaseAudience/);
-  assert.match(authSrc, /audiences\.includes\(EXPECTED_AUDIENCE\)/);
+  assert.match(authSrc, /audiences\.includes\(expectedAudience\)/);
+  assert.match(authSrc, /: EXPECTED_AUDIENCE/);
+});
+
+test("staging accepts dedicated Firebase ID tokens as well as isolated synthetic test tokens", () => {
+  const authSrc = readFileSync(
+    new URL("../src/middleware/auth.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(authSrc.includes('shouldUseStagingTestAuth('));
+  assert.ok(authSrc.includes('adminAuth.verifyIdToken(token, true)'));
+  assert.ok(authSrc.includes('verifyStagingTestToken'));
 });
 
 test("public finance health probe exposes only an availability boolean", () => {

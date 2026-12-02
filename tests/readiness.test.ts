@@ -68,3 +68,138 @@ test('readiness output never includes configured secret values', () => {
   const output = JSON.stringify(checks);
   for (const value of Object.values(baseEnv).filter((item): item is string => Boolean(item))) assert.equal(output.includes(value), false);
 });
+
+
+const RECOVERY_HASH = '2d7dc7924fa5b692d3bba58d1167e9b0d28acdac867d4fdff0a719a54c75475d';
+const RECOVERY_EVIDENCE: ReadinessEnvironment = {
+  K_SERVICE: 'atoll-desk',
+  ATOLL_RECOVERY_VERIFIED_AT: '2026-12-02T09:01:06.760Z',
+  ATOLL_RECOVERY_RESTORE_VERIFIED_AT: '2026-12-02T09:09:11.685Z',
+  ATOLL_RECOVERY_VERIFIED_SHA256: RECOVERY_HASH,
+  ATOLL_RECOVERY_RESTORE_VERIFIED_SHA256: RECOVERY_HASH,
+  ATOLL_RECOVERY_VERIFIED_GENERATION: '1796202067030763',
+  ATOLL_RECOVERY_MANIFEST_GENERATION: '1796202067231086',
+  ATOLL_RECOVERY_ARCHIVE_ENTRIES: '97',
+  ATOLL_RECOVERY_RESTORED_TABLE_COUNT: '18',
+  ATOLL_RECOVERY_VERIFICATION_METHOD: 'cloud-build-postgres18-restore',
+  ATOLL_RECOVERY_MAX_AGE_HOURS: '24',
+};
+const IDENTITY_EVIDENCE: ReadinessEnvironment = {
+  ATOLL_STAGING_FIREBASE_PROJECT_ID: 'dddd-ace72',
+  ATOLL_PRODUCTION_FIREBASE_PROJECT_ID: 'maldives-live-6424',
+  ATOLL_STAGING_SYNTHETIC_AUTH_DISABLED_IN_PROD: 'true',
+  ATOLL_STAGING_SYNTHETIC_USERS_ABSENT_FROM_PROD: 'true',
+  ATOLL_STAGING_IDENTITY_COUNT: '9',
+  ATOLL_STAGING_IDENTITY_AUDIT_RESULT: 'passed',
+  ATOLL_STAGING_IDENTITY_AUDIT_AT: '2026-12-02T09:18:29.000Z',
+  ATOLL_STAGING_AUTH_ACCEPTANCE_RESULT: 'passed',
+  ATOLL_STAGING_AUTH_ACCEPTANCE_AT: '2026-12-02T08:56:11.000Z',
+  ATOLL_STAGING_AUTH_ACCEPTANCE_PASSED_COUNT: '11',
+  ATOLL_STAGING_AUTH_ACCEPTANCE_SKIPPED_COUNT: '0',
+  ATOLL_STAGING_AUTH_ACCEPTANCE_SKIPPED_REASON: 'none',
+  ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_RESULT: 'passed',
+  ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_AT: '2026-12-02T09:18:29.000Z',
+  ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_RESULT: 'passed',
+  ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_AT: '2026-12-02T09:18:29.000Z',
+};
+const EVIDENCE_NOW = Date.parse('2026-12-02T09:20:00.000Z');
+
+test('production recovery readiness requires a fresh checksum-matched PostgreSQL 18 restore', () => {
+  const checks = buildReadinessChecks({
+    tables: new Set(),
+    env: RECOVERY_EVIDENCE,
+    databaseOk: true,
+    nowMs: EVIDENCE_NOW,
+  });
+  const recovery = checks.find((item) => item.id === 'production-recovery');
+  assert.equal(recovery?.status, 'passed');
+  assert.match(recovery?.detail || '', /restored into an isolated PostgreSQL 18 database/);
+  assert.match(recovery?.detail || '', /Developer edition/);
+  assert.equal(JSON.stringify(recovery).includes(RECOVERY_HASH), false);
+});
+
+test('production recovery readiness blocks mismatched hashes and stale restore evidence', () => {
+  const mismatched = buildReadinessChecks({
+    tables: new Set(),
+    env: { ...RECOVERY_EVIDENCE, ATOLL_RECOVERY_RESTORE_VERIFIED_SHA256: '0'.repeat(64) },
+    databaseOk: true,
+    nowMs: EVIDENCE_NOW,
+  });
+  assert.equal(mismatched.find((item) => item.id === 'production-recovery')?.status, 'blocked');
+
+  const stale = buildReadinessChecks({
+    tables: new Set(),
+    env: RECOVERY_EVIDENCE,
+    databaseOk: true,
+    nowMs: Date.parse('2026-12-04T09:20:00.000Z'),
+  });
+  assert.equal(stale.find((item) => item.id === 'production-recovery')?.status, 'blocked');
+});
+
+test('production Firebase identity isolation requires the production project and no staging verifier', () => {
+  const env: ReadinessEnvironment = {
+    ...IDENTITY_EVIDENCE,
+    K_SERVICE: 'atoll-desk',
+    FIREBASE_PROJECT_ID: 'maldives-live-6424',
+    FIREBASE_AUDIENCE: 'maldives-live-6424',
+  };
+  const checks = buildReadinessChecks({ tables: new Set(), env, databaseOk: true, nowMs: EVIDENCE_NOW });
+  assert.equal(checks.find((item) => item.id === 'firebase-identity-isolation')?.status, 'passed');
+
+  const unsafe = buildReadinessChecks({
+    tables: new Set(),
+    env: { ...env, STAGING_TEST_AUTH_ENABLED: 'true', STAGING_TEST_AUTH_SECRET: 'synthetic-test-only-secret' },
+    databaseOk: true,
+    nowMs: EVIDENCE_NOW,
+  });
+  assert.equal(unsafe.find((item) => item.id === 'firebase-identity-isolation')?.status, 'blocked');
+});
+
+test('staging Firebase identity isolation requires the dedicated project and staging-only verifier', () => {
+  const env: ReadinessEnvironment = {
+    ...IDENTITY_EVIDENCE,
+    K_SERVICE: 'atoll-desk-staging',
+    FIREBASE_PROJECT_ID: 'dddd-ace72',
+    FIREBASE_AUDIENCE: 'dddd-ace72',
+    STAGING_TEST_AUTH_ENABLED: 'true',
+    STAGING_TEST_AUTH_AUDIENCE: 'atoll-desk-staging',
+    STAGING_TEST_AUTH_SECRET: 'synthetic-test-only-secret',
+  };
+  const checks = buildReadinessChecks({ tables: new Set(), env, databaseOk: true, nowMs: EVIDENCE_NOW });
+  assert.equal(checks.find((item) => item.id === 'firebase-identity-isolation')?.status, 'passed');
+
+  const productionProjectOnStaging = buildReadinessChecks({
+    tables: new Set(),
+    env: { ...env, FIREBASE_PROJECT_ID: 'maldives-live-6424', FIREBASE_AUDIENCE: 'maldives-live-6424' },
+    databaseOk: true,
+    nowMs: EVIDENCE_NOW,
+  });
+  assert.equal(productionProjectOnStaging.find((item) => item.id === 'firebase-identity-isolation')?.status, 'blocked');
+});
+
+test('new recovery and identity readiness checks never expose hashes or staging test secrets', () => {
+  const env: ReadinessEnvironment = {
+    ...RECOVERY_EVIDENCE,
+    ...IDENTITY_EVIDENCE,
+    K_SERVICE: 'atoll-desk',
+    FIREBASE_PROJECT_ID: 'maldives-live-6424',
+    FIREBASE_AUDIENCE: 'maldives-live-6424',
+    STAGING_TEST_AUTH_SECRET: 'synthetic-test-only-secret',
+  };
+  const output = JSON.stringify(buildReadinessChecks({ tables: new Set(), env, databaseOk: true, nowMs: EVIDENCE_NOW }));
+  assert.equal(output.includes(RECOVERY_HASH), false);
+  assert.equal(output.includes('synthetic-test-only-secret'), false);
+});
+
+test('identity isolation readiness stays unconfigured without fresh real Firebase cross-project token evidence', () => {
+  const env: ReadinessEnvironment = {
+    ...IDENTITY_EVIDENCE,
+    K_SERVICE: 'atoll-desk',
+    FIREBASE_PROJECT_ID: 'maldives-live-6424',
+    FIREBASE_AUDIENCE: 'maldives-live-6424',
+  };
+  delete env.ATOLL_STAGING_REAL_FIREBASE_TOKEN_ACCEPTANCE_RESULT;
+  delete env.ATOLL_STAGING_REAL_FIREBASE_TOKEN_PROD_REJECTION_RESULT;
+  const checks = buildReadinessChecks({ tables: new Set(), env, databaseOk: true, nowMs: EVIDENCE_NOW });
+  assert.equal(checks.find((item) => item.id === 'firebase-identity-isolation')?.status, 'not_configured');
+});

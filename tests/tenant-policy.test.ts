@@ -4,6 +4,7 @@ import { isLocalhostApiBypassAllowed, isValidProfitMarginSplit } from '../src/se
 import {
   INITIAL_TENANT_CONFIGURATION,
   normalizeRequestHostname,
+  resolveTenantRequestHostname,
   resolveTenantAccess,
   type TenantAccessResult,
   type TenantDomainRecord,
@@ -21,6 +22,21 @@ const memberships: TenantMembershipRecord[] = [
   { tenantId: 'platform', email: 'abc@atolldesk.xyz', role: 'platform_superuser', status: 'active' },
   { tenantId: 'partner-a', email: 'asif@reservationsandsales.com', role: 'partner_admin', status: 'active' },
 ];
+
+test('staging test host override is exact-service, flag, and partner-host scoped', () => {
+  const input = {
+    hostHeader: 'partner-release-candidate---atoll-desk-staging-rhiad5tcea-uw.a.run.app',
+    stagingTestHostHeader: 'reservationsandsales.staging.atolldesk.xyz',
+    serviceName: 'atoll-desk-staging',
+    stagingTestHostHeaderEnabled: 'true',
+    configuredPartnerHost: 'reservationsandsales.staging.atolldesk.xyz',
+  };
+  assert.equal(resolveTenantRequestHostname(input), 'reservationsandsales.staging.atolldesk.xyz');
+  assert.equal(resolveTenantRequestHostname({ ...input, serviceName: 'atoll-desk' }), input.hostHeader);
+  assert.equal(resolveTenantRequestHostname({ ...input, stagingTestHostHeaderEnabled: 'false' }), input.hostHeader);
+  assert.equal(resolveTenantRequestHostname({ ...input, stagingTestHostHeader: 'evil.example' }), input.hostHeader);
+  assert.equal(resolveTenantRequestHostname({ ...input, configuredPartnerHost: 'other.example' }), input.hostHeader);
+});
 
 test('normalizes safe host header forms and rejects ambiguous host values', () => {
   assert.equal(normalizeRequestHostname('ReservationsAndSales.com:443'), 'reservationsandsales.com');

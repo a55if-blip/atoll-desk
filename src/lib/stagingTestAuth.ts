@@ -1,7 +1,28 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
 export const STAGING_TEST_AUTH_ISSUER = 'atoll-desk-staging-test';
+
+/**
+ * Select the synthetic HMAC verifier only for the dedicated staging issuer.
+ * Normal Firebase ID tokens in staging still go through Firebase Admin, using
+ * the isolated staging Firebase project. Production can never select this path.
+ */
+export function shouldUseStagingTestAuth(
+  token: string,
+  serviceName: string | undefined,
+  enabled: string | undefined,
+): boolean {
+  if (serviceName !== 'atoll-desk-staging' || enabled !== 'true') return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as Record<string, unknown>;
+    return payload.iss === STAGING_TEST_AUTH_ISSUER;
+  } catch {
+    return false;
+  }
+}
 
 export function isStagingTestAuthEnabled(env: Record<string, string | undefined> = process.env): boolean {
   // Cloud Run supplies K_SERVICE. Requiring the exact staging service name
@@ -16,16 +37,30 @@ export function verifyStagingTestToken(
   revokedJtis: readonly string[] = [],
   nowSeconds = Math.floor(Date.now() / 1000),
 ): DecodedIdToken {
-  if (secret.length < 32 || !audience) throw new Error('Staging test authentication is not configured.');
+  const normalizedSecret = secret.trim();
+  if (normalizedSecret.length < 32 || !audience) throw new Error('Staging test authentication is not configured.');
   const parts = token.split('.');
   if (parts.length !== 3) throw new Error('Malformed staging test token.');
 
   const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as Record<string, unknown>;
   if (header.alg !== 'HS256' || header.typ !== 'JWT') throw new Error('Unsupported staging test token.');
 
-  const expected = createHmac('sha256', secret).update(`${parts[0]}.${parts[1]}`).digest();
+  const signingInput = `${parts[0]}.${parts[1]}`;
+  const expected = createHmac('sha256', normalizedSecret).update(signingInput).digest();
   const actual = Buffer.from(parts[2], 'base64url');
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+    if (process.env.STAGING_TEST_AUTH_DIAGNOSTICS === 'true') {
+      const fingerprint = (value: string | Uint8Array) =>
+        createHash('sha256').update(value).digest('hex').slice(0, 16);
+      console.error('[STAGING_TEST_AUTH_SIGNATURE_MISMATCH]', {
+        keyFingerprint: fingerprint(normalizedSecret),
+        signingInputFingerprint: fingerprint(signingInput),
+        expectedSignatureFingerprint: fingerprint(expected),
+        actualSignatureFingerprint: fingerprint(actual),
+        keyBytes: Buffer.byteLength(normalizedSecret),
+        tokenBytes: Buffer.byteLength(token),
+      });
+    }
     throw new Error('Invalid staging test token signature.');
   }
 
