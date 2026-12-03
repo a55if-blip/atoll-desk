@@ -209,3 +209,15 @@ test('Google Ads and Yandex Direct reporting endpoints are platform-owner-only a
   assert.match(providers, /CAMPAIGN_PERFORMANCE_REPORT/);
   assert.doesNotMatch(providers, /googleAds:mutate|campaigns:mutate/);
 });
+
+
+test('partner self-registration identity is immutable and protected by a partial unique index', () => {
+  assert.match(schema, /registeredByUid: text\('registered_by_uid'\)/);
+  assert.match(schema, /tenants_registered_by_uid_uniq/);
+  const migration = readFileSync(new URL('../drizzle/0018_partner_self_registration.sql', import.meta.url), 'utf8');
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS \"registered_by_uid\" text/);
+  assert.match(migration, /CREATE UNIQUE INDEX IF NOT EXISTS \"tenants_registered_by_uid_uniq\"/);
+  assert.match(migration, /WHERE \"registered_by_uid\" IS NOT NULL/);
+  const journal = readFileSync(new URL('../drizzle/meta/_journal.json', import.meta.url), 'utf8');
+  assert.match(journal, /0018_partner_self_registration/);
+});

@@ -127,6 +127,13 @@
       "when": 1796160300000,
       "tag": "0017_supplier_rate_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796160600000,
+      "tag": "0018_partner_self_registration",
+      "breakpoints": true
     }
   ]
 }
