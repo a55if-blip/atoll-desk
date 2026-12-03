@@ -37,7 +37,7 @@ src/db/schema.ts
 src/server/partnerRegistration.ts
 src/server/partnerRegistrationRoutes.ts
 server.ts
-drizzle/0016_partner_self_registration.sql
+drizzle/0018_partner_self_registration.sql
 drizzle/meta/_journal.json
 src/components/PartnerPlatformModule.tsx
 tests/partner-registration.test.ts

@@ -31,6 +31,6 @@
 - **Alternatives considered:** Adding more route handlers to the existing dashboard module was rejected because it couples unauthenticated tenant context assumptions to first-time onboarding.
 
 ## Known deployment prerequisites
-- Migration `0016_partner_self_registration` must be reviewed and applied only after a production recovery point and restore rehearsal are available.
+- Migration `0018_partner_self_registration` must be reviewed and applied only after a production recovery point and restore rehearsal are available.
 - The partner subdomain DNS record and Cloud Run domain mapping must be provisioned separately.
 - Platform review of contract, commercial terms, provider connections and inventory entitlements remains required.

@@ -35,7 +35,7 @@
 
 **Files:**
 - Modify: `src/db/schema.ts` (tenants table)
-- Create: `drizzle/0016_partner_self_registration.sql`
+- Create: `drizzle/0018_partner_self_registration.sql`
 - Modify: `drizzle/meta/_journal.json`
 - Create: `src/server/partnerRegistration.ts`
 - Test: `tests/partner-registration.test.ts`

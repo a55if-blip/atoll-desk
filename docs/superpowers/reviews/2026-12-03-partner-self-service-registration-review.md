@@ -24,7 +24,7 @@
 
 ## Findings / Release Conditions
 
-1. **Production migration not applied.** `0016_partner_self_registration.sql` is additive and registered in the local migration journal. It must be applied only after the production recovery prerequisites are met.
+1. **Production migration not applied.** `0018_partner_self_registration.sql` is additive and registered in the local migration journal. It must be applied only after the production recovery prerequisites are met.
 2. **Partner activation is intentionally not implemented in this slice.** A pending tenant must remain inaccessible until platform review, domain verification, Cloud Run mapping readiness, a real contract/commission record and evidence-backed property inventory are confirmed.
 3. **Supplier-rate entitlement safety is not present on this base branch.** The current `partner-go-live-resolution` branch's platform property-entitlement route grants an active entitlement without checking a current supplier rate. Do not use it to activate or sell inventory. PR #4 (`property-promotion-resolution`) is open and contains the newer evidence-backed workflow, but its recorded past-check-in validation defect must be fixed and retested before use.
 4. **Database transaction not exercised against a live PostgreSQL instance in this local run.** Transaction structure is verified by source/architecture tests and route behavior by injected repository tests. Staging/production database acceptance remains separate.
