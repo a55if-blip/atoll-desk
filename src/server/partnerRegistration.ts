@@ -102,12 +102,12 @@ export function validatePartnerRegistration(
     throw new Error('INVALID_PARTNER_BASE_DOMAIN');
   }
 
-  return {
-    displayName,
-    slug,
-    hostname: `${slug}.${normalizedBaseDomain}`,
-    whatsappE164,
-  };
+  const hostname = `${slug}.${normalizedBaseDomain}`;
+  if (hostname.length > 253 || !normalizeRequestHostname(hostname)) {
+    throw new Error('INVALID_PARTNER_BASE_DOMAIN');
+  }
+
+  return { displayName, slug, hostname, whatsappE164 };
 }
 
 export function buildPartnerRegistrationRows(input: {
@@ -257,7 +257,9 @@ export async function createPartnerRegistration(input: {
       { id: 'domain', status: 'pending' },
       { id: 'commercial', status: 'pending' },
       { id: 'inventory', status: 'pending' },
-      { id: 'integrations', status: 'pending' },
+      { id: 'team', status: 'available_after_activation' },
+      { id: 'whatsapp', status: 'available_after_activation' },
+      { id: 'advertising', status: 'available_after_activation' },
     ],
   };
 }
@@ -295,7 +297,9 @@ export async function getPartnerRegistration(identity: PartnerRegistrationIdenti
       { id: 'domain', status: row.verifiedAt ? 'complete' : 'pending' },
       { id: 'commercial', status: 'pending' },
       { id: 'inventory', status: 'pending' },
-      { id: 'integrations', status: 'pending' },
+      { id: 'team', status: 'available_after_activation' },
+      { id: 'whatsapp', status: 'available_after_activation' },
+      { id: 'advertising', status: 'available_after_activation' },
     ],
   };
 }

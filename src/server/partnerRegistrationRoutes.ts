@@ -1,7 +1,7 @@
 import type { Application, RequestHandler } from 'express';
 import type { AuthRequest } from '../middleware/auth.ts';
 import { requireAuth } from '../middleware/auth.ts';
-import { normalizeRequestHostname } from './tenantPolicy.ts';
+import { isConfiguredPlatformHostname } from './tenantPolicy.ts';
 import {
   createPartnerRegistration,
   getPartnerRegistration,
@@ -40,13 +40,6 @@ function verifiedIdentity(req: AuthRequest): PartnerRegistrationIdentity | null 
   return { uid, email, userId };
 }
 
-function isAllowedRegistrationHost(host: string, configuredHosts: string): boolean {
-  const hostname = normalizeRequestHostname(host);
-  if (!hostname) return false;
-  const allowed = configuredHosts.split(',').map((value) => normalizeRequestHostname(value)).filter(Boolean);
-  return allowed.includes(hostname);
-}
-
 function isUniqueViolation(error: unknown): boolean {
   const seen = new Set<object>();
   let current: unknown = error;
@@ -74,7 +67,7 @@ export function registerPartnerRegistrationRoutes(
   const updateRegistration = dependencies.updateRegistration ?? updatePartnerRegistration;
   const baseDomain = dependencies.baseDomain ?? process.env.ATOLL_PARTNER_BASE_DOMAIN ?? 'atolldesk.xyz';
   const registrationHosts = dependencies.registrationHosts ?? process.env.ATOLL_PARTNER_REGISTRATION_HOSTS ?? process.env.ATOLL_PLATFORM_HOSTS ?? 'atolldesk.xyz';
-  const isRegistrationHost = dependencies.isRegistrationHost ?? ((host: string) => isAllowedRegistrationHost(host, registrationHosts));
+  const isRegistrationHost = dependencies.isRegistrationHost ?? ((host: string) => isConfiguredPlatformHostname(host, registrationHosts));
 
   app.get('/api/partners/onboarding', auth, async (req: AuthRequest, res) => {
     if (!isRegistrationHost(String(req.headers.host || ''))) return res.status(403).json({ error: 'Partner registration is available only on the Atoll Desk platform domain.' });

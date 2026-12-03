@@ -62,7 +62,8 @@ test('partner registration requires an E.164 WhatsApp number', () => {
 });
 
 test('partner registration rejects invalid or path-injected base domains', () => {
-  for (const baseDomain of ['', 'https://atolldesk.xyz', 'atolldesk.xyz/path', 'not a host', '127.0.0.1']) {
+  const tooLongBaseDomain = ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(60)].join('.');
+  for (const baseDomain of ['', 'https://atolldesk.xyz', 'atolldesk.xyz/path', 'not a host', '127.0.0.1', tooLongBaseDomain]) {
     assert.throws(
       () => validatePartnerRegistration(validInput, baseDomain),
       (error: unknown) => error instanceof Error && error.message === 'INVALID_PARTNER_BASE_DOMAIN',
