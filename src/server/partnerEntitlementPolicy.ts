@@ -38,7 +38,7 @@ export function isCurrentEvidenceBackedSupplierRate(
     const lastNight = checkIn && Number.isInteger(nights) && nights > 0
       ? new Date(new Date(checkIn + 'T00:00:00.000Z').getTime() + (nights - 1) * 86_400_000).toISOString().slice(0, 10)
       : '';
-    return Boolean(checkIn && lastNight && checkIn >= rate.validFrom && lastNight <= rate.validTo) &&
+    return Boolean(checkIn && checkIn >= today && lastNight && checkIn >= rate.validFrom && lastNight <= rate.validTo) &&
       evidence.supplierAgreementReference === rate.supplierAgreementReference &&
       agreement?.reference === rate.supplierAgreementReference && agreement.validFrom <= rate.validFrom && agreement.validTo >= rate.validTo &&
       agreement.validFrom <= today && agreement.validTo >= today &&

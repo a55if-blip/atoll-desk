@@ -59,3 +59,14 @@ test('invalid or non-available evidence cannot grant entitlement', () => {
     verifiedBy: 'abc@atolldesk.xyz',
   }) }, today), false);
 });
+
+test('past check-in dates cannot grant entitlement even when availability evidence was checked recently', () => {
+  const pastStay = JSON.parse(goodRate.evidenceJson);
+  pastStay.availabilityEvidence.checkIn = '2026-12-02';
+  pastStay.availabilityEvidence.checkedAt = new Date().toISOString();
+  assert.equal(isCurrentEvidenceBackedSupplierRate({
+    ...goodRate,
+    collectedAt: today,
+    evidenceJson: JSON.stringify(pastStay),
+  }, today), false);
+});
