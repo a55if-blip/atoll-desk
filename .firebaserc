@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "maldives-live-6424"
+  },
+  "targets": {
+    "maldives-live-6424": {
+      "hosting": {
+        "app": [
+          "atoll-1c113"
+        ]
+      }
+    }
+  }
+}

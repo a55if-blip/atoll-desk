@@ -8,6 +8,111 @@
       "when": 1795987066513,
       "tag": "0000_atoll_desk_commercial_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796075016652,
+      "tag": "0001_ministry_catalog_staging",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796075633685,
+      "tag": "0002_ministry_catalog_contacts",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796075829053,
+      "tag": "0003_ministry_facility_categories",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796077299306,
+      "tag": "0004_whatsapp_openpgp_session_store",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796130000000,
+      "tag": "0005_partner_tenancy_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796133600000,
+      "tag": "0006_partner_performance_subdomains",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796137200000,
+      "tag": "0007_partner_lead_performance",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796140800000,
+      "tag": "0008_unique_property_subdomains",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796144400000,
+      "tag": "0009_domain_verification",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796148000000,
+      "tag": "0010_tenant_booking_attributions",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796151600000,
+      "tag": "0011_tenant_lead_contact_hints",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796155200000,
+      "tag": "0012_tenant_provider_webhook_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796158800000,
+      "tag": "0013_tenant_lead_contact_encryption",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796159400000,
+      "tag": "0014_tenant_subdomain_single_active_allocation",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796159700000,
+      "tag": "0015_treasury_bank_ledger_mapping",
+      "breakpoints": true
     }
   ]
 }

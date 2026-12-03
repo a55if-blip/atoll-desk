@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { LogIn, LogOut, Menu, X } from 'lucide-react';
 import {
   AuditEvent,
@@ -66,19 +66,24 @@ import {
   loadMaldivesCatalog,
 } from './utils/dataLoaders';
 import { Sidebar } from './components/Sidebar';
-import { OverviewModule } from './components/OverviewModule';
-import { ResortsRatesModule } from './components/ResortsRatesModule';
-import { MediaStudioModule } from './components/MediaStudioModule';
-import { SpatialAtlasModule } from './components/SpatialAtlasModule';
-import { AvailabilityModule } from './components/AvailabilityModule';
-import { EnquiriesQuotesModule } from './components/EnquiriesQuotesModule';
-import { WhatsAppLayerModule } from './components/WhatsAppLayerModule';
-import { AdsChannelsModule } from './components/AdsChannelsModule';
-import { AtollAiDeskModule } from './components/AtollAiDeskModule';
-import { JevWorkforceModule } from './components/JevWorkforceModule';
-import { AccountingModule } from './components/AccountingModule';
-import { TreasuryAnalyticsModule } from './components/TreasuryAnalyticsModule';
 import { AuditDrawer } from './components/AuditDrawer';
+import { PublicLandingPage } from './components/PublicLandingPage';
+import { resolveAtollDeskRoute } from './utils/publicRouting';
+
+const OverviewModule = lazy(() => import('./components/OverviewModule').then((module) => ({ default: module.OverviewModule })));
+const ResortsRatesModule = lazy(() => import('./components/ResortsRatesModule').then((module) => ({ default: module.ResortsRatesModule })));
+const MediaStudioModule = lazy(() => import('./components/MediaStudioModule').then((module) => ({ default: module.MediaStudioModule })));
+const SpatialAtlasModule = lazy(() => import('./components/SpatialAtlasModule').then((module) => ({ default: module.SpatialAtlasModule })));
+const AvailabilityModule = lazy(() => import('./components/AvailabilityModule').then((module) => ({ default: module.AvailabilityModule })));
+const EnquiriesQuotesModule = lazy(() => import('./components/EnquiriesQuotesModule').then((module) => ({ default: module.EnquiriesQuotesModule })));
+const WhatsAppLayerModule = lazy(() => import('./components/WhatsAppLayerModule').then((module) => ({ default: module.WhatsAppLayerModule })));
+const AdsChannelsModule = lazy(() => import('./components/AdsChannelsModule').then((module) => ({ default: module.AdsChannelsModule })));
+const AtollAiDeskModule = lazy(() => import('./components/AtollAiDeskModule').then((module) => ({ default: module.AtollAiDeskModule })));
+const JevWorkforceModule = lazy(() => import('./components/JevWorkforceModule').then((module) => ({ default: module.JevWorkforceModule })));
+const AccountingModule = lazy(() => import('./components/AccountingModule').then((module) => ({ default: module.AccountingModule })));
+const TreasuryAnalyticsModule = lazy(() => import('./components/TreasuryAnalyticsModule').then((module) => ({ default: module.TreasuryAnalyticsModule })));
+const PartnerPlatformModule = lazy(() => import('./components/PartnerPlatformModule').then((module) => ({ default: module.PartnerPlatformModule })));
+const ReleaseReadinessModule = lazy(() => import('./components/ReleaseReadinessModule').then((module) => ({ default: module.ReleaseReadinessModule })));
 
 const MODULE_TITLES: Record<ModuleId, string> = {
   overview: 'Overview & Rollout',
@@ -93,6 +98,8 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   workforce: 'JEV Nano Bot Workforce',
   accounting: 'Accounting, AR/AP & Refunds',
   treasury: 'Treasury, Wallets & Analytics',
+  partner_platform: 'Partner & Platform Dashboards',
+  readiness: 'Release Readiness',
 };
 
 function nowStamp(): string {
@@ -206,10 +213,75 @@ function getColdStartBackoffMs(attempt: number, retryAfterHeader?: string | null
 }
 
 export default function App() {
-  const { user, loading: authLoading, signInWithGoogle, signOutUser, getIdToken, authError } = useAuth();
-  const [activeModule, setActiveModule] = useState<ModuleId>('overview');
+  const { user, loading: authLoading, signInWithGoogle, signInWithEmail, sendPasswordReset, signOutUser, getIdToken, authError } = useAuth();
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const [activeModule, setActiveModule] = useState<ModuleId>(() => {
+    const requestedModule = new URLSearchParams(window.location.search).get('module');
+    return requestedModule && Object.prototype.hasOwnProperty.call(MODULE_TITLES, requestedModule)
+      ? requestedModule as ModuleId
+      : 'overview';
+  });
+  const [partnerWorkspace, setPartnerWorkspace] = useState(false);
+  const [platformAdmin, setPlatformAdmin] = useState(false);
+  const [workspaceAccessError, setWorkspaceAccessError] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+
+  // A registered partner domain is a hard workspace boundary: partner users
+  // see only their tenant dashboard, never the legacy shared operations UI.
+  useEffect(() => {
+    let cancelled = false;
+    if (!user) {
+      setPartnerWorkspace(false);
+      setPlatformAdmin(false);
+      setWorkspaceAccessError(null);
+      return;
+    }
+    void (async () => {
+      try {
+        const token = await getIdToken();
+        if (!token) return;
+        const response = await fetch('/api/tenant/context', {
+          headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+        });
+        if (cancelled) return;
+        const contentType = response.headers.get('content-type') || '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+          // Static hosting may return the SPA shell for unknown /api paths.
+          // Treat that as the legacy platform host, not a failed tenant login.
+          setPartnerWorkspace(false);
+          setPlatformAdmin(false);
+          setWorkspaceAccessError(null);
+          return;
+        }
+        if (response.ok) {
+          const data = await response.json();
+          setPartnerWorkspace(data.tenant?.type === 'partner');
+          setPlatformAdmin(data.tenant?.type === 'platform' && data.tenant?.role === 'platform_superuser');
+          setWorkspaceAccessError(null);
+          if (data.tenant?.type === 'partner') setActiveModule('partner_platform');
+        } else if (response.status !== 404) {
+          const data = await response.json().catch(() => ({}));
+          setWorkspaceAccessError(data.error || 'This workspace is not authorized or its domain has not been verified.');
+          setPartnerWorkspace(false);
+          setPlatformAdmin(false);
+        } else {
+          setPartnerWorkspace(false);
+          setPlatformAdmin(false);
+          setWorkspaceAccessError(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setPlatformAdmin(false);
+          setWorkspaceAccessError('Unable to verify this workspace. Please retry when the connection is available.');
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [user, getIdToken]);
 
   // Persistent Property Media & Cross-Module Handoff State
   const [propertyMedia, setPropertyMedia] = useState<PropertyMediaItem[]>([]);
@@ -1417,6 +1489,16 @@ export default function App() {
     setActiveModule('ads_channels');
   }, []);
 
+  // atolldesk.xyz is the public marketing surface. The private operations app
+  // is deliberately separated at /app; partner domains continue to open their
+  // tenant workspace at the root of their own host.
+  const route = typeof window !== 'undefined'
+    ? resolveAtollDeskRoute(window.location.hostname, window.location.pathname)
+    : 'workspace';
+  if (route === 'public') {
+    return <PublicLandingPage />;
+  }
+
   // The operational workspace must not render seed finance, guest, or connector
   // information to anonymous visitors. Backend APIs enforce their own permissions.
   if (authLoading) {
@@ -1436,17 +1518,40 @@ export default function App() {
           <p className="mt-3 text-sm leading-6 text-slate-300">
             Resort enquiries, guest intelligence, WhatsApp sessions, finance and audit information are available only to authorized team members.
           </p>
-          {authError && <p className="mt-4 rounded-lg bg-rose-950/60 p-3 text-sm text-rose-200">{authError}</p>}
-          <button
-            type="button"
-            onClick={signInWithGoogle}
-            className="mt-6 w-full rounded-lg bg-teal-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-teal-400"
+          <form
+            className="mt-6 space-y-3"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setLoginBusy(true);
+              setLoginNotice(null);
+              try {
+                await signInWithEmail(loginEmail, loginPassword);
+              } catch (error) {
+                setLoginNotice(error instanceof Error ? error.message : 'Unable to sign in.');
+              } finally {
+                setLoginBusy(false);
+              }
+            }}
           >
-            Sign in with Google
-          </button>
+            <label className="block text-sm font-medium text-slate-200" htmlFor="workspace-email">Email address</label>
+            <input id="workspace-email" type="email" autoComplete="username" required value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} placeholder="you@company.com" className="w-full rounded-lg border border-white/15 bg-slate-950 px-3 py-3 text-sm text-white outline-none focus:border-teal-400" />
+            <label className="block pt-1 text-sm font-medium text-slate-200" htmlFor="workspace-password">Password</label>
+            <input id="workspace-password" type="password" autoComplete="current-password" required value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} placeholder="Enter your password" className="w-full rounded-lg border border-white/15 bg-slate-950 px-3 py-3 text-sm text-white outline-none focus:border-teal-400" />
+            {(authError || loginNotice) && <p role="alert" className="rounded-lg bg-rose-950/60 p-3 text-sm text-rose-200">{loginNotice || authError}</p>}
+            {loginNotice?.startsWith('If an account exists') && <p role="status" className="text-sm text-teal-200">{loginNotice}</p>}
+            <button type="submit" disabled={loginBusy} className="w-full rounded-lg bg-teal-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-teal-400 disabled:cursor-not-allowed disabled:opacity-60">{loginBusy ? 'Signing in…' : 'Sign in with email'}</button>
+          </form>
+          <button type="button" onClick={async () => { if (!loginEmail.trim()) { setLoginNotice('Enter your email address first, then choose Forgot password.'); return; } try { await sendPasswordReset(loginEmail); setLoginNotice('If an account exists for this email, a password reset link will be sent.'); } catch (error) { setLoginNotice(error instanceof Error ? error.message : 'Unable to send reset email.'); } }} className="mt-3 w-full text-center text-sm text-teal-300 underline underline-offset-4 hover:text-teal-200">Forgot password?</button>
+          <div className="my-5 flex items-center gap-3 text-xs text-slate-500"><span className="h-px flex-1 bg-white/10"/><span>OR</span><span className="h-px flex-1 bg-white/10"/></div>
+          <button type="button" onClick={signInWithGoogle} className="w-full rounded-lg border border-white/15 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100">Continue with Google</button>
+          <p className="mt-4 text-center text-xs text-slate-500">Access is limited to accounts authorized for this workspace. Partner and platform sign-in use the same secure login.</p>
         </section>
       </div>
     );
+  }
+
+  if (workspaceAccessError) {
+    return <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6"><section className="w-full max-w-lg rounded-2xl border border-white/10 bg-slate-900 p-8"><p className="text-xs uppercase tracking-[0.2em] text-amber-300">Workspace access gate</p><h1 className="mt-3 text-2xl font-semibold">This domain is not ready for access</h1><p className="mt-3 text-sm leading-6 text-slate-300">{workspaceAccessError}</p><button onClick={() => window.location.reload()} className="mt-5 rounded-lg bg-teal-500 px-4 py-2 text-sm font-semibold text-slate-950">Retry verification</button></section></div>;
   }
 
   return (
@@ -1455,6 +1560,8 @@ export default function App() {
       <div className="hidden lg:block">
         <Sidebar
           activeModule={activeModule}
+          partnerOnly={partnerWorkspace}
+          platformAdmin={platformAdmin}
           onSelectModule={(id) => {
             setActiveModule(id);
             setBannerNotice(null);
@@ -1470,6 +1577,7 @@ export default function App() {
           <div className="relative">
             <Sidebar
               activeModule={activeModule}
+              partnerOnly={partnerWorkspace}
               onSelectModule={(id) => {
                 setActiveModule(id);
                 setMobileMenuOpen(false);
@@ -1518,13 +1626,13 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <button
+            {!partnerWorkspace && <button
               type="button"
               onClick={() => setAuditOpen(true)}
               className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
             >
               Audit Trail
-            </button>
+            </button>}
             {!authLoading &&
               (user ? (
                 <div className="flex items-center gap-2.5 pl-2 border-l border-slate-200">
@@ -1568,6 +1676,7 @@ export default function App() {
             </div>
           )}
 
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">Loading workspace module…</div>}>
           {activeModule === 'overview' && (
             <OverviewModule
               rates={rates}
@@ -1751,6 +1860,10 @@ export default function App() {
             />
           )}
 
+          {activeModule === 'partner_platform' && <PartnerPlatformModule getIdToken={getIdToken} />}
+
+          {activeModule === 'readiness' && <ReleaseReadinessModule getIdToken={getIdToken} />}
+
           {activeModule === 'treasury' && (
             <TreasuryAnalyticsModule
               treasuryAccounts={treasuryAccounts}
@@ -1760,6 +1873,7 @@ export default function App() {
               onReconcileBankLine={handleReconcileBankLine}
             />
           )}
+          </Suspense>
         </main>
       </div>
 

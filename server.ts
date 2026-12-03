@@ -6,6 +6,14 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { getGeminiClient } from './src/server/geminiClient.ts';
 import { type AuthRequest, requireAnyRole, requireAuth } from './src/middleware/auth.ts';
+import { requireTenantAccess } from './src/middleware/tenantAccess.ts';
+import { registerTenantDashboardRoutes } from './src/server/tenantDashboardRoutes.ts';
+import { registerTimelinesAiWebhook } from './src/server/timelinesAiWebhook.ts';
+import { and, eq } from 'drizzle-orm';
+import { db, pool } from './src/db/index.ts';
+import { commercialProperties, tenantPropertyEntitlements, tenantLeads, tenantDomains, tenants, tenantAuditLog } from './src/db/schema.ts';
+import { isConfiguredPlatformHostname, isLocalhostApiBypassAllowed, isMissingTenantDomainSchemaError, normalizeRequestHostname } from './src/server/tenantPolicy.ts';
+import { findTenantDomainByHostname } from './src/db/tenantRepository.ts';
 
 // Audit identity must be stable and verified; display names are mutable metadata.
 function verifiedActor(req: AuthRequest): string {
@@ -62,6 +70,13 @@ import {
 } from './src/db/whatsappIntelRepository.ts';
 import { whatsappWebManager } from './src/server/whatsappWebManager.ts';
 import { parseMsraEnquiryBatch } from './src/utils/msraEnquiryParser.ts';
+import { createTenantLeadIdentityHashes } from './src/server/tenantLeadIdentity.ts';
+import { encryptLeadContact, parseLeadContactKeyring } from './src/server/tenantLeadContactCrypto.ts';
+import { isPhoneCountryConsistent, normalizeEmailForMatch, normalizePhoneForMatch } from './src/utils/contactIdentity.ts';
+import { syncMinistryCatalog } from './src/server/ministryCatalogSync.ts';
+import { buildReadinessChecks } from './src/server/readiness.ts';
+import { seedStagingTenantFixtures } from './src/server/stagingFixtures.ts';
+import { runProductionRecoveryExportOnStart } from './src/server/recoveryExport.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -194,12 +209,147 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '25mb' }));
 
+  // Customer, tenant and operational API payloads are never cacheable by a
+  // browser, CDN or intermediate proxy, including authentication failures.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  });
+
+  // Prevent partner hosts from reaching legacy shared-workspace APIs that have
+  // not yet been tenant-scoped. Public media reads remain public on the legacy
+  // platform host; the dedicated partner intake route has its own tenant gate.
+  const blockPartnerLegacyWorkspace = async (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
+    if (req.originalUrl.split('?')[0] === '/api/whatsapp/msra-enquiries/ingest') return next();
+    const hostname = normalizeRequestHostname(String(req.headers.host || ''));
+    if (!hostname) return res.status(400).json({ error: 'Invalid workspace host.' });
+    if (isLocalhostApiBypassAllowed(hostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) return next();
+    try {
+      const domain = await findTenantDomainByHostname(hostname);
+      if (!domain) return res.status(404).json({ error: 'This host is not registered to an Atoll Desk workspace.' });
+      if (domain.tenantType !== 'platform') {
+        return res.status(403).json({ error: 'Legacy shared-workspace APIs are disabled on partner domains. Use the tenant-scoped partner dashboard.' });
+      }
+      if (domain.tenantStatus !== 'active' || !domain.domainVerifiedAt) {
+        return res.status(403).json({ error: 'Legacy platform APIs require an active, DNS-verified platform domain.' });
+      }
+      return next();
+    } catch (error) {
+      // Temporary migration compatibility: only exact platform service hosts
+      // may pass this legacy boundary while tenant_domains is absent. Every
+      // route-level Firebase authentication and role guard still runs. Partner
+      // hosts and all other database failures remain closed.
+      if (
+        isMissingTenantDomainSchemaError(error) &&
+        isConfiguredPlatformHostname(hostname, process.env.ATOLL_PLATFORM_HOSTS)
+      ) {
+        console.warn('Tenant-domain schema is not yet migrated; exact platform-host compatibility path used.');
+        return next();
+      }
+      console.error('Legacy API tenant boundary check failed:', error);
+      return res.status(503).json({ error: 'Workspace boundary check is temporarily unavailable.' });
+    }
+  };
+  app.use('/api/whatsapp', requireAuth, blockPartnerLegacyWorkspace);
+
+  // Scheduled Ministry of Tourism catalogue refresh. This endpoint is protected by a
+  // dedicated secret and stages source records for human review; it never updates live rates.
+  app.post('/api/internal/catalog/ministry-sync', async (req, res) => {
+    const expected = process.env.CATALOG_SYNC_SECRET || '';
+    const supplied = req.headers.authorization?.replace(/^Bearer\s+/i, '') || '';
+    if (!expected || !supplied || supplied.length !== expected.length ||
+        !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
+      return res.status(401).json({ error: 'Unauthorized scheduled catalogue sync.' });
+    }
+    try {
+      const result = await syncMinistryCatalog();
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({ ok: true, ...result, reviewRequired: true });
+    } catch (error) {
+      console.error('Ministry catalogue sync failed:', error);
+      return res.status(503).json({ error: 'Catalogue sync failed; existing catalogue was not replaced.' });
+    }
+  });
+
+  registerTenantDashboardRoutes(app);
+  registerTimelinesAiWebhook(app);
+
+  // Default-deny tenant boundary for every legacy API route. New partner
+  // endpoints must be explicitly tenant-scoped and registered above this
+  // guard; a forgotten middleware on a future route must not expose shared
+  // platform records to a partner hostname.
+  app.use('/api', (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
+    const path = req.originalUrl.split('?')[0];
+    const hostname = normalizeRequestHostname(String(req.headers.host || ''));
+    if (isLocalhostApiBypassAllowed(hostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) return next();
+    if (path === '/api/me' || path === '/api/tenant/context' || path === '/api/tenant/properties' || path === '/api/finance/health') {
+      return next();
+    }
+    return blockPartnerLegacyWorkspace(req, res, next);
+  });
+
   // Authenticated profile sync
   app.get('/api/me', requireAuth, (req: AuthRequest, res) => {
     res.json({ user: req.dbUser });
   });
 
-  app.get('/api/leads/interception-report', requireAuth, requireAnyRole('admin', 'sales', 'reservations'), (_req, res) => {
+  // Live release readiness is read-only, admin-only and secret-safe. It
+  // inspects schema metadata and configuration presence, never customer rows
+  // or secret values. Provider credentials still require a real provider test.
+  app.get('/api/system/readiness', requireAuth, requireAnyRole('admin'), blockPartnerLegacyWorkspace, async (_req, res) => {
+    let databaseOk = false;
+    let tables = new Set<string>();
+    try {
+      const result = await pool.query<{ table_name: string }>(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'"
+      );
+      tables = new Set(result.rows.map((row) => row.table_name));
+      databaseOk = true;
+    } catch (error) {
+      console.error('System readiness schema inspection failed:', error instanceof Error ? error.name : 'unknown error');
+    }
+    const checks = buildReadinessChecks({ tables, env: process.env, databaseOk });
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    return res.json({ generatedAt: new Date().toISOString(), checks });
+  });
+
+  // Tenant context is derived only from the verified identity and Host mapping.
+  // The legacy single-workspace APIs are not yet tenant-scoped; do not expose
+  // partner workspaces until the remaining repository migrations are complete.
+  app.get('/api/tenant/context', requireAuth, requireTenantAccess, (req: AuthRequest, res) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    return res.json({ tenant: req.tenant });
+  });
+
+  app.get('/api/tenant/properties', requireAuth, requireTenantAccess, async (req: AuthRequest, res) => {
+    try {
+      const rows = await db
+        .select({
+          propertyId: commercialProperties.id,
+          propertyName: commercialProperties.name,
+          atoll: commercialProperties.atoll,
+          kind: commercialProperties.kind,
+          entitlementStatus: tenantPropertyEntitlements.status,
+          approvedAt: tenantPropertyEntitlements.approvedAt,
+        })
+        .from(tenantPropertyEntitlements)
+        .innerJoin(commercialProperties, eq(tenantPropertyEntitlements.propertyId, commercialProperties.id))
+        .where(and(
+          eq(tenantPropertyEntitlements.tenantId, req.tenant!.id),
+          eq(tenantPropertyEntitlements.status, 'active'),
+        ));
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      return res.json({ properties: rows });
+    } catch (error) {
+      console.error('Unable to load tenant property entitlements:', error);
+      return res.status(503).json({ error: 'Partner property portfolio is temporarily unavailable.' });
+    }
+  });
+
+  app.get('/api/leads/interception-report', requireAuth, requireAnyRole('admin', 'sales', 'reservations'), blockPartnerLegacyWorkspace, (_req, res) => {
     try {
       const reportPath = path.join(__dirname, 'private-data', 'lead_interception_report_0546ca1d.json');
       if (!fs.existsSync(reportPath)) {
@@ -232,25 +382,29 @@ async function startServer() {
 
   const sanitizeFinanceError = (error: any, fallback: string): { status: number; message: string } => {
     const raw = typeof error?.message === 'string' ? error.message : '';
+    const normalized = raw.toLowerCase();
     const isBusinessError =
-      raw.includes('Unbalanced') ||
-      raw.includes('double-entry journal') ||
-      raw.includes('Journal line') ||
-      raw.includes('not found') ||
-      raw.includes('already reversed') ||
-      raw.includes('already fully paid') ||
-      raw.includes('already settled') ||
-      raw.includes('Idempotency') ||
-      raw.includes('mandatory') ||
-      raw.includes('Selected-history guard') ||
-      raw.includes('Capture is paused') ||
-      raw.includes('Security policy block') ||
-      raw.includes('providerMessageId');
+      normalized.includes('unbalanced') ||
+      normalized.includes('double-entry journal') ||
+      normalized.includes('journal line') ||
+      normalized.includes('not found') ||
+      normalized.includes('already reversed') ||
+      normalized.includes('cannot be reversed') ||
+      normalized.includes('already fully paid') ||
+      normalized.includes('already settled') ||
+      normalized.includes('idempotency') ||
+      normalized.includes('mandatory') ||
+      normalized.includes('selected-history guard') ||
+      normalized.includes('capture is paused') ||
+      normalized.includes('security policy block') ||
+      normalized.includes('providermessageid') ||
+      normalized.startsWith('bank_') || normalized.startsWith('journal_') ||
+      normalized === 'previous_bank_match_total_invalid';
 
     if (isBusinessError) {
-      const status = raw.includes('not found')
+      const status = normalized.includes('not found')
         ? 404
-        : raw.includes('already')
+        : normalized.includes('already') || normalized.includes('cannot be reversed') || normalized.includes('exceeds') || normalized.includes('mismatch') || normalized.includes('reversed')
         ? 409
         : 400;
       return { status, message: raw };
@@ -259,24 +413,19 @@ async function startServer() {
     return { status: 500, message: fallback };
   };
 
-  app.use('/api/finance', (_req, res, next) => {
-    res.setHeader('X-Cloud-SQL-Project', CLOUD_SQL_PROJECT_ID);
-    res.setHeader('X-Cloud-SQL-Region', CLOUD_SQL_REGION);
-    next();
-  });
-
-  // Health is intentionally low-detail and can be used by infrastructure probes.
+  // Public infrastructure probe deliberately exposes no project, region,
+  // transport, SSL policy, pool counters, latency, or database error details.
   app.get('/api/finance/health', async (_req, res) => {
     try {
       const health = await verifyCloudSqlConnection();
-      res.json(health);
-    } catch (error: any) {
-      const safe = sanitizeFinanceError(error, 'Finance database health check failed.');
-      res.status(safe.status).json({ ok: false, error: safe.message });
+      res.status(health.ok ? 200 : 503).json({ ok: health.ok });
+    } catch {
+      res.status(503).json({ ok: false });
     }
   });
 
   app.use('/api/finance', requireAuth, requireAnyRole('admin', 'finance'));
+  app.use('/api/finance', blockPartnerLegacyWorkspace);
 
   app.get('/api/finance/state', async (_req, res) => {
     try {
@@ -543,7 +692,18 @@ async function startServer() {
 
   // ============================================================================
   // All routes below expose customer data, pairing state, or WhatsApp controls.
-  app.use('/api/whatsapp', requireAuth, requireAnyRole('admin', 'sales', 'reservations'));
+  app.use(
+    '/api/whatsapp',
+    (_req, res, next) => {
+      // Apply no-store before auth so even 401/403 responses are not cached.
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      next();
+    },
+    requireAuth,
+    requireAnyRole('admin', 'sales', 'reservations'),
+  );
 
   // WhatsApp Bridge (Port 8787) Probe & Draft-Only Staging API
   // Enforces human_approved_to_send = false and raw_contact_persisted = false
@@ -668,6 +828,8 @@ async function startServer() {
   app.get('/api/whatsapp/intel', async (_req, res) => {
     try {
       const intel = await getWhatsAppIntelState();
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
       res.json(intel);
     } catch (error: any) {
       const safe = sanitizeFinanceError(
@@ -708,8 +870,7 @@ async function startServer() {
         });
       }
       const { status, historyScope, captureFunded, capturePaused } = req.body ?? {};
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Sales Desk)';
+      const actor = verifiedActor(req);
 
       const updated = await updateWhatsAppAccountTx({
         accountId,
@@ -736,8 +897,7 @@ async function startServer() {
           error: 'authorizedForIntake boolean is required.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Sales Desk)';
+      const actor = verifiedActor(req);
       const result = await toggleChatAuthorizationTx({
         chatId,
         authorizedForIntake: req.body.authorizedForIntake,
@@ -760,8 +920,7 @@ async function startServer() {
           error: 'chatId and providerMessageId are required for idempotent extraction.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'JEV-WA-02 (Structured Intake)';
+      const actor = verifiedActor(req);
       const result = await extractChatIntelligenceTx({
         chatId: String(chatId),
         providerMessageId: String(providerMessageId),
@@ -775,8 +934,10 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/msra-enquiries/ingest', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/msra-enquiries/ingest', requireAuth, requireTenantAccess, async (req: AuthRequest, res) => {
+    if (req.tenant?.type !== 'partner' || req.tenant.platformOverride || !['partner_admin', 'sales', 'reservations'].includes(req.tenant.role)) return res.status(403).json({ ok: false, error: 'Sales or reservations workspace access is required for lead intake.' });
     try {
+      const serverReceivedAt = new Date();
       const { rawMessage, resortCodeOverride } = req.body ?? {};
       if (!rawMessage || typeof rawMessage !== 'string' || !rawMessage.trim()) {
         return res.status(400).json({
@@ -784,6 +945,7 @@ async function startServer() {
           error: 'Paste an MSRA Enquiries WhatsApp group message to parse and ingest.',
         });
       }
+      if (rawMessage.length > 100_000) return res.status(413).json({ ok: false, error: 'MSRA intake text exceeds the 100 KB limit.' });
       if (containsSecretMaterial(rawMessage)) {
         return res.status(403).json({
           ok: false,
@@ -804,53 +966,82 @@ async function startServer() {
         });
       }
 
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'JEV-WA-02 (MSRA Enquiries Intake)';
+      if (parsedList.length > 100) return res.status(413).json({ ok: false, error: 'A single intake batch may contain at most 100 lead rows.' });
 
-      const results = [];
-      for (const item of parsedList) {
-        const ingested = await ingestMsraEnquiryTx({
-          resortName: item.resortName,
-          resortCode: item.resortCode,
-          contactSaveName: item.contactSaveName,
-          contactHash: item.contactHash,
-          maskedPhone: item.maskedPhone,
-          maskedEmail: item.maskedEmail,
-          country: item.country,
-          villaType: item.villaType,
-          checkIn: item.checkIn,
-          checkOut: item.checkOut,
-          nights: item.nights,
-          occupancyLabel: item.occupancyLabel,
-          notes: item.notes,
-          dedupeKey: item.dedupeKey,
-          missingFields: item.missingFields,
-          actor,
-        });
-        results.push({
-          ...ingested,
-          resortCode: item.resortCode,
-          resortName: item.resortName,
-          maskedPhone: item.maskedPhone,
-          maskedEmail: item.maskedEmail,
-          checkIn: item.checkIn,
-          checkOut: item.checkOut,
-          nights: item.nights,
-          occupancyLabel: item.occupancyLabel,
-          villaType: item.villaType,
-          country: item.country,
-        });
+      const identitySecret = process.env.CONTACT_HASH_SECRET || '';
+      if (identitySecret.length < 32) {
+        return res.status(503).json({ ok: false, error: 'Secure contact identity hashing is not configured. Lead intake is paused; no weak-hash fallback is permitted.' });
       }
+      let contactEncryption: ReturnType<typeof parseLeadContactKeyring>;
+      try {
+        contactEncryption = parseLeadContactKeyring(
+          process.env.LEAD_CONTACT_ENCRYPTION_KEYRING || '',
+          process.env.LEAD_CONTACT_ENCRYPTION_ACTIVE_KEY_ID || '',
+        );
+      } catch {
+        return res.status(503).json({ ok: false, error: 'Encrypted lead-contact storage is not configured. Lead intake is paused; raw contact details are never stored.' });
+      }
+      const batchId = crypto.randomUUID();
+      const outcome = await db.transaction(async (tx) => {
+        const results = [];
+        for (const item of parsedList) {
+          // Partner intake writes only to this tenant's lead table. Do not call
+          // the legacy shared WhatsApp intelligence repository or return its
+          // global state to a partner-domain caller.
+          const identity = createTenantLeadIdentityHashes(item, identitySecret);
+          const hasPhone = Boolean(normalizePhoneForMatch(item.rawPhone));
+          const hasEmail = Boolean(normalizeEmailForMatch(item.rawEmail));
+          const hasContact = hasPhone || hasEmail;
+          const phoneCountryMatch = !item.rawPhone.trim() || isPhoneCountryConsistent(item.rawPhone, item.country);
+          const hasKnownCountry = item.country.trim().length > 0 && item.country.trim().toLowerCase() !== 'unknown';
+          const hasCompleteDates = !item.missingFields.includes('Exact check-in & check-out dates');
+          const qualified = hasContact && phoneCountryMatch && hasKnownCountry && hasCompleteDates &&
+            item.resortName !== 'Maldives Resort' && item.villaType !== 'Villa Category Pending';
+          const validationMissingFields = [...item.missingFields];
+          if (item.rawPhone.trim() && !phoneCountryMatch) validationMissingFields.unshift('Verify phone country code matches stated country');
+          const leadId = crypto.randomUUID();
+          const encryptedContact = encryptLeadContact(
+            { phone: item.rawPhone, email: item.rawEmail }, contactEncryption.keyring,
+            contactEncryption.activeKeyId, `${req.tenant!.id}:${leadId}`,
+          );
+          const inserted = await tx.insert(tenantLeads).values({
+            id: leadId, tenantId: req.tenant!.id, source: 'whatsapp_msra',
+            dedupeKey: identity.dedupeKey, contactHash: identity.contactHash, ...encryptedContact,
+            maskedPhone: item.maskedPhone || null, maskedEmail: item.maskedEmail || null,
+            country: item.country || null, resortCode: item.resortCode, resortName: item.resortName,
+            villaType: item.villaType, checkIn: item.checkIn, checkOut: item.checkOut,
+            missingFieldsJson: JSON.stringify(validationMissingFields), qualified, receivedAt: serverReceivedAt,
+          }).onConflictDoNothing({
+            target: [tenantLeads.tenantId, tenantLeads.dedupeKey],
+          }).returning({ id: tenantLeads.id });
+          results.push({
+            id: inserted[0]?.id || null, deduplicated: inserted.length === 0,
+            resortCode: item.resortCode, resortName: item.resortName,
+            maskedPhone: item.maskedPhone, maskedEmail: item.maskedEmail,
+            checkIn: item.checkIn, checkOut: item.checkOut, nights: item.nights,
+            occupancyLabel: item.occupancyLabel, villaType: item.villaType, country: item.country,
+            receivedAt: serverReceivedAt.toISOString(),
+          });
+        }
+        const ingestedCount = results.filter((result) => !result.deduplicated).length;
+        const deduplicatedCount = results.length - ingestedCount;
+        await tx.insert(tenantAuditLog).values({
+          id: crypto.randomUUID(), tenantId: req.tenant!.id,
+          actorEmail: String(req.user?.email || '').toLowerCase(),
+          action: 'partner.msra_lead_batch_ingested', targetType: 'tenant_lead_batch', targetId: batchId,
+          detailsJson: JSON.stringify({ source: 'manual_msra_group_paste', leadCount: results.length, ingestedCount, deduplicatedCount, serverReceivedAt }),
+        });
+        return { results, ingestedCount, deduplicatedCount };
+      });
 
-      const intel = await getWhatsAppIntelState();
       res.status(201).json({
         ok: true,
-        ingestedCount: results.filter((r) => !r.deduplicated).length,
-        deduplicatedCount: results.filter((r) => r.deduplicated).length,
-        results,
-        intel,
+        ...outcome,
         human_approved_to_send: false,
         raw_contact_persisted: false,
+        contact_storage: 'AES-256-GCM encrypted; authorized partner sales roles only',
+        serverReceivedAt: serverReceivedAt.toISOString(),
+        serverReceivedTimeZone: 'Indian/Maldives',
       });
     } catch (error: any) {
       const safe = sanitizeFinanceError(error, 'Failed to ingest MSRA Enquiries message.');
@@ -889,8 +1080,7 @@ async function startServer() {
         });
       }
 
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'SALES-02 (WhatsApp Draft Gate)';
+      const actor = verifiedActor(req);
 
       const staged = await stageApprovalDraftTx({
         customerId: typeof customerId === 'string' ? customerId : null,
@@ -933,8 +1123,7 @@ async function startServer() {
           error: 'Valid action (approve_manual_send | mark_sent_manually | revert_draft) is required.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Commercial Sign-Off)';
+      const actor = verifiedActor(req);
       const updated = await reviewApprovalDraftTx({
         approvalId,
         action,
@@ -958,8 +1147,7 @@ async function startServer() {
           error: 'Valid checklist status (Checked | Designed | Pending | Completed) is required.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Rollout Lead)';
+      const actor = verifiedActor(req);
       const item = await toggleChecklistItemTx({ itemId, status, actor });
       const intel = await getWhatsAppIntelState();
       res.json({ ok: true, item, intel });
@@ -983,8 +1171,7 @@ async function startServer() {
           error: 'Valid action (toggle_pause | resolve_duplicate | scrub_extractions) is required.',
         });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (Privacy & Governance)';
+      const actor = verifiedActor(req);
       const outcome = await updateCustomerPrivacyTx({ customerId, action, actor });
       const intel = await getWhatsAppIntelState();
       res.json({ ok: true, outcome, intel });
@@ -995,11 +1182,11 @@ async function startServer() {
   });
 
   // Live WhatsApp Web Multi-Device QR Pairing & Read-Only All-Chats Sync (Zero Auto-Send, Zero QR DB Storage)
-  app.get('/api/whatsapp/web/status', (_req, res) => {
+  app.get('/api/whatsapp/web/status', requireAnyRole('admin', 'sales', 'reservations'), (_req, res) => {
     res.json(whatsappWebManager.getStatus());
   });
 
-  app.post('/api/whatsapp/web/connect', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/connect', requireAnyRole('admin', 'reservations'), async (req: AuthRequest, res) => {
     try {
       const reset = req.body?.reset === true;
       const snapshot = await whatsappWebManager.startSession({ reset });
@@ -1012,7 +1199,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/web/disconnect', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/disconnect', requireAnyRole('admin', 'reservations'), async (req: AuthRequest, res) => {
     try {
       const logout = req.body?.logout === true;
       const snapshot = await whatsappWebManager.disconnect({ logout });
@@ -1025,7 +1212,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/web/refresh-groups', requireAuth, async (_req, res) => {
+  app.post('/api/whatsapp/web/refresh-groups', requireAnyRole('admin', 'reservations'), async (_req, res) => {
     try {
       const snapshot = await whatsappWebManager.refreshGroups();
       res.json({ ok: true, ...snapshot });
@@ -1037,7 +1224,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/whatsapp/web/chats', (req, res) => {
+  app.get('/api/whatsapp/web/chats', requireAnyRole('admin', 'sales', 'reservations'), (req, res) => {
     const query = typeof req.query.q === 'string' ? req.query.q : '';
     const filterRaw = typeof req.query.filter === 'string' ? req.query.filter : 'all';
     const filter =
@@ -1050,7 +1237,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/whatsapp/web/chats/:chatKey/messages', (req, res) => {
+  app.get('/api/whatsapp/web/chats/:chatKey/messages', requireAnyRole('admin', 'sales', 'reservations'), (req, res) => {
     const chatKey = String(req.params.chatKey || '').trim();
     if (!/^wa_[a-f0-9]{16}$/.test(chatKey)) {
       return res.status(400).json({ ok: false, error: 'Invalid chatKey format.' });
@@ -1063,7 +1250,7 @@ async function startServer() {
     res.json({ ok: true, chat, messages });
   });
 
-  app.post('/api/whatsapp/web/chats/:chatKey/import', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/whatsapp/web/chats/:chatKey/import', requireAnyRole('admin', 'sales', 'reservations'), async (req: AuthRequest, res) => {
     try {
       const chatKey = String(req.params.chatKey || '').trim();
       if (!/^wa_[a-f0-9]{16}$/.test(chatKey)) {
@@ -1073,8 +1260,7 @@ async function startServer() {
       if (!chat) {
         return res.status(404).json({ ok: false, error: 'Synced chat not found in active session.' });
       }
-      const actor =
-        req.dbUser?.displayName || req.dbUser?.email || 'Mohamed Asif (WhatsApp Web Sync)';
+      const actor = verifiedActor(req);
       const outcome = await importLiveWhatsAppChatTx({
         chatKey: chat.chatKey,
         title: chat.title,
@@ -1610,6 +1796,9 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  await seedStagingTenantFixtures();
+  await runProductionRecoveryExportOnStart();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(

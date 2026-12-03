@@ -1,0 +1,58 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: atoll-desk:local
+    container_name: atoll-desk-app
+    restart: unless-stopped
+    env_file:
+      - path: .env.app
+        format: raw
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      REQUIRE_POSTGRES: "true"
+    expose:
+      - "3000"
+    networks:
+      - atoll-private
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  gateway:
+    image: caddy:2-alpine
+    container_name: atoll-desk-gateway
+    restart: unless-stopped
+    env_file:
+      - path: .env.proxy
+        format: raw
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    networks:
+      - atoll-private
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+
+networks:
+  atoll-private:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

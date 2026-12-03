@@ -88,6 +88,7 @@ export interface CiAiExtractionDto {
   confidencePct: number;
   sourceExcerpt: string;
   createdAt: string;
+  receivedAt: string;
 }
 
 export interface CiApprovalRecordDto {
@@ -681,6 +682,7 @@ export async function getWhatsAppIntelState(): Promise<WhatsAppIntelState> {
         confidencePct: ex.confidencePct,
         sourceExcerpt: ex.sourceExcerpt,
         createdAt: ex.createdAt.toISOString(),
+        receivedAt: ex.createdAt.toISOString(),
       })),
       approvals: aprRows.map((ap) => ({
         id: ap.id,
@@ -1216,6 +1218,7 @@ export async function ingestMsraEnquiryTx(payload: {
   notes: string;
   dedupeKey: string;
   missingFields: string[];
+  receivedAt: Date;
   actor: string;
 }) {
   await ensureWhatsAppIntelSeeded();
@@ -1352,6 +1355,7 @@ export async function ingestMsraEnquiryTx(payload: {
           ),
           confidencePct: 98,
           sourceExcerpt: preview,
+          createdAt: payload.receivedAt,
         })
         .returning({ id: ciAiExtractions.id });
 

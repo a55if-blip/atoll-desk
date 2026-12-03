@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ValidatedForm } from './ValidatedForm';
 import {
   Send,
   Trash2,
@@ -373,7 +374,7 @@ export function AtollAiDeskModule({
           </div>
         )}
 
-        <form
+        <ValidatedForm
           onSubmit={(e) => {
             e.preventDefault();
             handleSend();
@@ -395,7 +396,7 @@ export function AtollAiDeskModule({
             <Send className="w-3.5 h-3.5" />
             <span>Send</span>
           </button>
-        </form>
+        </ValidatedForm>
       </section>
     </div>
   );

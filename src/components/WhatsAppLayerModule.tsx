@@ -33,6 +33,7 @@ import {
 } from '../engine/atollEngine';
 import {
   buildContactVCard,
+  buildMsraFollowUpPrompts,
   ParsedMsraEnquiry,
   parseMsraEnquiryBatch,
 } from '../utils/msraEnquiryParser';
@@ -132,6 +133,7 @@ interface CiAiExtraction {
   confidencePct: number;
   sourceExcerpt: string;
   createdAt: string;
+  receivedAt: string;
 }
 
 interface CiApprovalRecord {
@@ -329,7 +331,6 @@ export function WhatsAppLayerModule({
   enquiries,
   interceptedLeads,
   onPromoteInterceptedLead,
-  onCreateEnquiry,
   onDraftStaged,
   getIdToken,
 }: WhatsAppLayerModuleProps) {
@@ -345,7 +346,7 @@ export function WhatsAppLayerModule({
   // MSRA Enquiries WhatsApp Group Parser & Standardized Contact Formatter
   const [msraRawInput, setMsraRawInput] = useState<string>(SAMPLE_MSRA_ENQUIRY);
   const [msraResortCodeOverride, setMsraResortCodeOverride] = useState<string>('');
-  const [promoteToSalesPipeline, setPromoteToSalesPipeline] = useState<boolean>(true);
+  const [followUpLeadIndex, setFollowUpLeadIndex] = useState(0);
 
   // Selected Chats & Intercepted Leads filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -378,7 +379,7 @@ export function WhatsAppLayerModule({
     setLoadingIntel(true);
     try {
       const headers = await authHeaders();
-      const res = await fetch('/api/whatsapp/intel', { headers });
+      const res = await fetch('/api/whatsapp/intel', { headers, cache: 'no-store' });
       if (res.ok) {
         const data: WhatsAppIntelState = await res.json();
         setIntel(data);
@@ -427,6 +428,19 @@ export function WhatsAppLayerModule({
   useEffect(() => {
     loadIntel();
     probeBridge();
+    const refreshId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadIntel();
+    }, 5000);
+    const refreshOnFocus = () => {
+      if (document.visibilityState === 'visible') loadIntel();
+    };
+    document.addEventListener('visibilitychange', refreshOnFocus);
+    window.addEventListener('focus', refreshOnFocus);
+    return () => {
+      window.clearInterval(refreshId);
+      document.removeEventListener('visibilitychange', refreshOnFocus);
+      window.removeEventListener('focus', refreshOnFocus);
+    };
   }, [loadIntel, probeBridge]);
 
   const accounts = intel?.accounts ?? [];
@@ -578,6 +592,8 @@ export function WhatsAppLayerModule({
     () => parseMsraEnquiryBatch(msraRawInput, msraResortCodeOverride),
     [msraRawInput, msraResortCodeOverride]
   );
+  const followUpLead = parsedMsraEnquiries[Math.min(followUpLeadIndex, Math.max(0, parsedMsraEnquiries.length - 1))] || null;
+  const followUpPrompts = useMemo(() => followUpLead ? buildMsraFollowUpPrompts(followUpLead) : [], [followUpLead]);
 
   const handleDownloadVCard = (item: ParsedMsraEnquiry) => {
     const vcf = buildContactVCard(item);
@@ -612,40 +628,6 @@ export function WhatsAppLayerModule({
       if (!res.ok) throw new Error(data.error || 'Failed to ingest MSRA Enquiries message.');
       if (data.intel) setIntel(data.intel);
 
-      if (promoteToSalesPipeline && onCreateEnquiry) {
-        for (const item of parsedMsraEnquiries) {
-          const matchedProp =
-            properties.find((p) =>
-              p.name.toLowerCase().includes(item.resortName.toLowerCase().split(' ')[0])
-            ) || properties[0];
-          const matchedRoom =
-            matchedProp?.rooms.find((r) =>
-              r.name.toLowerCase().includes(item.villaType.toLowerCase().split(' ')[0])
-            ) || matchedProp?.rooms[0];
-
-          if (matchedProp && matchedRoom) {
-            onCreateEnquiry({
-              channel: 'WhatsApp',
-              guestName: item.contactSaveName,
-              guestEmail: item.maskedEmail,
-              guestPhone: item.maskedPhone,
-              contactVerified: false,
-              propertyId: matchedProp.id,
-              roomCategoryId: matchedRoom.id,
-              checkIn: item.checkIn,
-              nights: item.nights,
-              adults: item.adults,
-              children: item.children + item.infants,
-              mealPlan: 'HB',
-              assignedTo: 'Mohamed Asif (Sales Desk)',
-              duplicateFlag: false,
-              quoteStatus: 'Draft',
-              humanApprovedToSend: false,
-              blockReason: `MSRA Enquiries (${item.resortCode}) · ${item.villaType} · ${item.occupancyLabel} · Awaiting live resort availability`,
-            });
-          }
-        }
-      }
 
       const labels = parsedMsraEnquiries.map((p) => p.contactSaveName).join(', ');
       const msg =
@@ -1431,7 +1413,7 @@ export function WhatsAppLayerModule({
                   value={msraRawInput}
                   onChange={(e) => setMsraRawInput(e.target.value)}
                   placeholder="New rate enquiry from the One&Only Reethi Rah website..."
-                  className="w-full p-3 rounded-lg border border-slate-300 font-mono text-xs leading-relaxed text-slate-900"
+                  className="w-full p-3 rounded-lg border border-slate-300 font-mono text-xs leading-relaxed text-slate-900 resize-none"
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -1446,15 +1428,7 @@ export function WhatsAppLayerModule({
                     />
                   </label>
 
-                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={promoteToSalesPipeline}
-                      onChange={(e) => setPromoteToSalesPipeline(e.target.checked)}
-                      className="rounded border-slate-300 text-teal-900"
-                    />
-                    <span>Also add to Enquiries &amp; Quotes</span>
-                  </label>
+
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -1573,6 +1547,26 @@ export function WhatsAppLayerModule({
                   </div>
                 )}
               </div>
+              {parsedMsraEnquiries.length > 0 && followUpLead && (
+                <div className="mt-4 rounded-lg border border-teal-200 bg-teal-50/60 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-teal-950">Four-step maximum follow-up sequence</p>
+                      <p className="text-[11px] text-teal-800">Draft-only. No automatic messages are sent. Verified URLs are required before links are inserted.</p>
+                    </div>
+                    <select value={Math.min(followUpLeadIndex, parsedMsraEnquiries.length - 1)} onChange={(event) => setFollowUpLeadIndex(Number(event.target.value))} className="max-w-full rounded border border-teal-300 bg-white px-2 py-1 text-xs">
+                      {parsedMsraEnquiries.map((lead, index) => <option key={lead.dedupeKey} value={index}>{lead.contactSaveName}</option>)}
+                    </select>
+                  </div>
+                  {followUpPrompts.map((prompt, index) => {
+                    const key = followUpLead.dedupeKey + '-prompt-' + index;
+                    return <div key={key} className="rounded-md border border-teal-100 bg-white p-3">
+                      <div className="flex items-center justify-between gap-2"><p className="text-[11px] font-semibold text-slate-700">{index + 1}. {prompt.step}</p><button type="button" onClick={() => copyText(key, prompt.text)} className="text-[11px] text-teal-800 underline">{copiedKey === key ? 'Copied' : 'Copy draft'}</button></div>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-700">{prompt.text}</p>
+                    </div>;
+                  })}
+                </div>
+              )}
             </div>
           </section>
 
@@ -1938,6 +1932,18 @@ export function WhatsAppLayerModule({
                                 {ex.villaCategory} · {ex.transfers}
                                 {ex.budgetUsd ? ` · Est. Budget $${ex.budgetUsd.toLocaleString()}` : ''}
                               </p>
+                              <p className="text-[11px] font-mono text-slate-600">
+                                Received by Atoll Desk: {new Date(ex.receivedAt).toLocaleString('en-GB', {
+                                  timeZone: 'Indian/Maldives',
+                                  day: '2-digit',
+                                  month: 'short',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  second: '2-digit',
+                                  hour12: false,
+                                })} MVT
+                              </p>
                               <p className="text-[11px] font-mono text-slate-500">
                                 msg_id: {ex.providerMessageId}
                               </p>
@@ -2088,7 +2094,7 @@ export function WhatsAppLayerModule({
                 rows={4}
                 value={customDraftText}
                 onChange={(e) => setCustomDraftText(e.target.value)}
-                className="w-full p-3 rounded-lg border border-slate-300 text-xs leading-relaxed text-slate-900"
+                className="w-full p-3 rounded-lg border border-slate-300 text-xs leading-relaxed text-slate-900 resize-none"
               />
             </label>
 

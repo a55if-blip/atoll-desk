@@ -1,10 +1,19 @@
 # Atoll Desk — Cloud SQL Recovery, Backup & Rollback Runbook
 
-**Production Instance Identity**: UNVERIFIED — do not run backup, restore, migration, or deployment commands until the live Cloud Run service's `INSTANCE_CONNECTION_NAME` and the GCP project/region/instance have been confirmed. Historical workspace artifacts contain conflicting project/region references.  
+**Production Instance Identity**: VERIFIED (2026-12-02) — Cloud Run service `atoll-desk`, project `maldivesagent-72de7-492913`, region `us-west1`, Cloud SQL instance `ai-studio-3ca8daf3`, database `cloud_sql_production_database`, PostgreSQL 18.6.
 **Database**: PostgreSQL; verify the actual database name and connection transport from the deployed service configuration.  
 **Baseline Migration Artifact**: `drizzle/0000_atoll_desk_commercial_baseline.sql`
 
 ---
+
+## Current verified recovery posture (2026-12-02)
+
+- Cloud SQL Developer edition does not support native managed backups/PITR. Do not claim PITR is enabled.
+- The current verified recovery path is a one-shot production PostgreSQL custom-format logical dump written by the production runtime identity to the private recovery bucket, with generation preconditions, read-back SHA-256 verification, and a 24-hour maximum-age gate.
+- Latest verified object: `gs://atoll-desk-prod-recovery-89965565109/atoll-desk/production/2026-12-02T10-27-49-296Z/database.dump`; SHA-256 `1192a2216e5946730383456bb10a076a8fe846a393ecc285161b39a43b6cdb64`.
+- The object was independently restored into an isolated PostgreSQL 18.7 instance; 18 public tables, 23 indexes, and all 97 archive entries were verified. The temporary restore instance and local dump were removed.
+- Recovery candidate `atoll-desk-00058-geq` is Ready but receives no production traffic. Production remains on `atoll-desk-00031-44q`.
+- A native PITR/retention upgrade remains a separate cost-and-edition decision. Do not upgrade Cloud SQL or enable billable services without explicit approval.
 
 ## 1. Automated Backups & Point-in-Time Recovery (Gate C)
 

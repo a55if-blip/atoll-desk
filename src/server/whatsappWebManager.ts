@@ -1,6 +1,4 @@
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import makeWASocket, {
@@ -14,8 +12,16 @@ import makeWASocket, {
   type ConnectionState,
   type WAMessage,
   type WASocket,
-  useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
+
+import {
+  assertWhatsAppOpenPgpSessionStoreReady,
+  isWhatsAppOpenPgpSessionStoreConfigured,
+} from './whatsappSecurityPolicy.ts';
+import {
+  clearWhatsAppEncryptedSessionState,
+  createOpenPgpWhatsAppAuthState,
+} from './whatsappEncryptedAuthState.ts';
 
 export type WaWebSessionStatus =
   | 'disconnected'
@@ -70,6 +76,7 @@ export interface WaWebStatusSnapshot {
     human_approved_to_send: false;
     raw_contact_persisted: false;
     qr_persisted_to_db: false;
+    openPgpSessionStoreReady: boolean;
   };
 }
 
@@ -84,7 +91,6 @@ interface InternalChatRecord {
   lastMessagePreview: string;
 }
 
-const SESSION_DIR = '/tmp/atoll-wa-web-session';
 const MAX_CHATS = 600;
 const MAX_MESSAGES_PER_CHAT = 100;
 
@@ -190,6 +196,7 @@ class WhatsAppWebSessionManager {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private isConnectingLock = false;
+  private sessionPersistenceFailed = false;
 
   // Ephemeral in-memory stores (never persisted to Cloud SQL)
   private contactsByJid = new Map<string, string>();
@@ -212,15 +219,6 @@ class WhatsAppWebSessionManager {
     this.lastSyncAt = null;
   }
 
-  private wipeSessionFiles() {
-    try {
-      if (fs.existsSync(SESSION_DIR)) {
-        fs.rmSync(SESSION_DIR, { recursive: true, force: true });
-      }
-    } catch {
-      // Ignore cleanup errors on ephemeral tmp dir
-    }
-  }
 
   private resolveChatTitle(jid: string, explicitName?: string | null): string {
     const cleaned = (explicitName || '').trim();
@@ -359,6 +357,8 @@ class WhatsAppWebSessionManager {
   }
 
   async startSession(options?: { reset?: boolean }): Promise<WaWebStatusSnapshot> {
+    // Fail closed until the OpenPGP-protected credential store is implemented and tested.
+    assertWhatsAppOpenPgpSessionStoreReady();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -366,7 +366,7 @@ class WhatsAppWebSessionManager {
 
     if (options?.reset) {
       await this.disconnect({ logout: false, keepStatus: false });
-      this.wipeSessionFiles();
+      await clearWhatsAppEncryptedSessionState();
       this.clearInMemoryStore();
     }
 
@@ -400,15 +400,33 @@ class WhatsAppWebSessionManager {
     return this.getStatus();
   }
 
+  private handleSessionPersistenceFailure(error: unknown) {
+    this.sessionPersistenceFailed = true;
+    this.status = 'error';
+    this.lastError =
+      'WhatsApp OpenPGP session persistence failed. The connection was closed to avoid unsaved credentials.';
+    this.reconnectAttempts = 3;
+    this.notifyWaiters();
+    try {
+      this.sock?.end(error instanceof Error ? error : new Error('Encrypted session persistence failed.'));
+    } catch {
+      // The socket may already be closed; persistence remains fail-closed.
+    }
+  }
+
   private async openSocketInternal() {
+    // Defense in depth: no code path may initialize Baileys with plaintext auth files.
+    assertWhatsAppOpenPgpSessionStoreReady();
     if (this.isConnectingLock) return;
     this.isConnectingLock = true;
+    this.sessionPersistenceFailed = false;
     this.status = 'connecting';
     this.lastError = null;
 
     try {
-      fs.mkdirSync(SESSION_DIR, { recursive: true });
-      const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
+      const { state, saveCreds } = await createOpenPgpWhatsAppAuthState({
+        onPersistenceError: (error) => this.handleSessionPersistenceFailure(error),
+      });
 
       let version: [number, number, number] | undefined;
       try {
@@ -443,12 +461,16 @@ class WhatsAppWebSessionManager {
       });
 
       this.sock = sock;
+      if (this.sessionPersistenceFailed) {
+        sock.end(new Error('WhatsApp OpenPGP session persistence failed.'));
+        return;
+      }
 
       sock.ev.on('creds.update', async () => {
         try {
           await saveCreds();
-        } catch {
-          // Ephemeral session write error
+        } catch (error) {
+          this.handleSessionPersistenceFailure(error);
         }
       });
 
@@ -552,6 +574,11 @@ class WhatsAppWebSessionManager {
       });
 
       sock.ev.on('connection.update', async (update: Partial<ConnectionState>) => {
+        if (this.sessionPersistenceFailed) {
+          this.status = 'error';
+          this.notifyWaiters();
+          return;
+        }
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
@@ -611,11 +638,18 @@ class WhatsAppWebSessionManager {
           }
 
           if (isLoggedOut) {
-            this.wipeSessionFiles();
+            let sessionClearFailed = false;
+            try {
+              await clearWhatsAppEncryptedSessionState();
+            } catch {
+              sessionClearFailed = true;
+            }
             this.clearInMemoryStore();
             this.linkedAccount = null;
             this.status = 'disconnected';
-            this.lastError = 'WhatsApp session was logged out or expired. Generate a fresh QR code to pair again.';
+            this.lastError = sessionClearFailed
+              ? 'WhatsApp logged out, but the encrypted session record could not be cleared.'
+              : 'WhatsApp session was logged out or expired. Generate a fresh QR code to pair again.';
             this.notifyWaiters();
             return;
           }
@@ -673,7 +707,13 @@ class WhatsAppWebSessionManager {
         // Ignore teardown errors
       }
     }
-    this.wipeSessionFiles();
+    if (options?.logout) {
+      try {
+        await clearWhatsAppEncryptedSessionState();
+      } catch {
+        this.lastError = 'WhatsApp disconnected, but the encrypted session record could not be cleared.';
+      }
+    }
     this.clearInMemoryStore();
     this.qrDataUrl = null;
     this.qrGeneratedAt = null;
@@ -719,6 +759,7 @@ class WhatsAppWebSessionManager {
         human_approved_to_send: false,
         raw_contact_persisted: false,
         qr_persisted_to_db: false,
+        openPgpSessionStoreReady: isWhatsAppOpenPgpSessionStoreConfigured(),
       },
     };
   }
@@ -793,6 +834,3 @@ class WhatsAppWebSessionManager {
 }
 
 export const whatsappWebManager = new WhatsAppWebSessionManager();
-
-// Ensure tmp directory path helper doesn't get flagged as unused
-export const WHATSAPP_WEB_SESSION_PATH = path.resolve(SESSION_DIR);

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { ValidatedForm } from './ValidatedForm';
 import {
   Plus,
   CheckCircle2,
@@ -18,6 +19,7 @@ import {
   Property,
   RateRecord,
 } from '../types/atoll';
+import { isDuplicateContact } from '../utils/contactIdentity';
 import {
   COUNTRY_SEND_WINDOWS,
   calculateMaldivesStayQuote,
@@ -87,9 +89,10 @@ export function EnquiriesQuotesModule({
   const [guestName, setGuestName] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
-  const [propId, setPropId] = useState(properties[0].id);
-  const selectedProp = properties.find((p) => p.id === propId) || properties[0];
-  const [roomId, setRoomId] = useState(selectedProp.rooms[0].id);
+  const firstProperty = properties[0];
+  const [propId, setPropId] = useState(firstProperty?.id ?? '');
+  const selectedProp = properties.find((p) => p.id === propId) ?? firstProperty;
+  const [roomId, setRoomId] = useState(selectedProp?.rooms[0]?.id ?? '');
   const [checkIn, setCheckIn] = useState('2026-12-10');
   const [nights, setNights] = useState(4);
   const [adults, setAdults] = useState(2);
@@ -102,6 +105,7 @@ export function EnquiriesQuotesModule({
       if (target) {
         setPropId(target.id);
         if (target.rooms[0]) setRoomId(target.rooms[0].id);
+        else setRoomId('');
         setSubTab('pipeline');
         setShowNewForm(true);
       }
@@ -181,19 +185,23 @@ export function EnquiriesQuotesModule({
   const handlePropChange = (newPropId: string) => {
     setPropId(newPropId);
     const p = properties.find((x) => x.id === newPropId);
-    if (p && p.rooms[0]) setRoomId(p.rooms[0].id);
+    setRoomId(p?.rooms[0]?.id ?? '');
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!guestName.trim() || !guestEmail.trim()) return;
+    // A sales enquiry must not invent a resort or villa when the catalog is empty.
+    if (!selectedProp || selectedProp.rooms.length === 0) return;
 
-    const duplicateFlag = enquiries.some(
-      (x) => x.guestEmail.toLowerCase() === guestEmail.trim().toLowerCase()
+    const duplicateFlag = isDuplicateContact(
+      { email: guestEmail, phone: guestPhone },
+      enquiries.map((x) => ({ email: x.guestEmail, phone: x.guestPhone }))
     );
 
-    const prop = properties.find((p) => p.id === propId) || properties[0];
-    const room = prop.rooms.find((r) => r.id === roomId) || prop.rooms[0];
+    const prop = selectedProp;
+    const room = prop.rooms.find((r) => r.id === roomId);
+    if (!room) return;
     const verifiedRate = rates.find(
       (r) => r.propertyId === propId && r.roomCategoryId === roomId && r.status === 'VERIFIED'
     );
@@ -218,7 +226,7 @@ export function EnquiriesQuotesModule({
       channel,
       guestName: guestName.trim(),
       guestEmail: guestEmail.trim(),
-      guestPhone: guestPhone.trim() || '+44 7700 900412',
+      guestPhone: guestPhone.trim(),
       contactVerified: false,
       propertyId: propId,
       roomCategoryId: roomId,
@@ -427,7 +435,7 @@ export function EnquiriesQuotesModule({
                       rows={4}
                       value={scorerMessage}
                       onChange={(e) => setScorerMessage(e.target.value)}
-                      className="w-full p-3 rounded-lg border border-slate-300 text-sm text-slate-900 leading-relaxed"
+                      className="w-full p-3 rounded-lg border border-slate-300 text-sm text-slate-900 leading-relaxed resize-none"
                     />
                   </label>
                   <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
@@ -675,7 +683,12 @@ export function EnquiriesQuotesModule({
                 </button>
               </div>
 
-              <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+              {!selectedProp || selectedProp.rooms.length === 0 ? (
+                <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  Lead capture is available in Customer Intelligence. Enquiry quotation creation is paused until a resort and villa are verified; no property or room will be guessed.
+                </div>
+              ) : null}
+              <ValidatedForm onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
                 <label className="space-y-1">
                   <span className="font-medium text-slate-700">Channel</span>
                   <select
@@ -713,7 +726,7 @@ export function EnquiriesQuotesModule({
                   <span className="font-medium text-slate-700">Guest Telephone</span>
                   <input
                     type="text"
-                    placeholder="+44 7700 900412"
+                    placeholder="Include +country code"
                     value={guestPhone}
                     onChange={(e) => setGuestPhone(e.target.value)}
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-mono"
@@ -727,6 +740,7 @@ export function EnquiriesQuotesModule({
                     onChange={(e) => handlePropChange(e.target.value)}
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm"
                   >
+                    {properties.length === 0 && <option value="">No verified properties loaded</option>}
                     {properties.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -741,7 +755,8 @@ export function EnquiriesQuotesModule({
                     onChange={(e) => setRoomId(e.target.value)}
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm"
                   >
-                    {selectedProp.rooms.map((r) => (
+                    {!selectedProp?.rooms.length && <option value="">No room categories available</option>}
+                    {selectedProp?.rooms.map((r) => (
                       <option key={r.id} value={r.id}>
                         {r.name}
                       </option>
@@ -805,12 +820,13 @@ export function EnquiriesQuotesModule({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-lg bg-teal-900 text-white text-xs font-medium hover:bg-teal-800"
+                    disabled={!selectedProp || selectedProp.rooms.length === 0}
+                    className="px-4 py-2 rounded-lg bg-teal-900 text-white text-xs font-medium hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Create Draft Enquiry
                   </button>
                 </div>
-              </form>
+              </ValidatedForm>
             </section>
           )}
 

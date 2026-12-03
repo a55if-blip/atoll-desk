@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { ValidatedForm } from './ValidatedForm';
 import {
   Plus,
   Calculator,
@@ -922,7 +923,7 @@ export function ResortsRatesModule({
           </section>
 
           {/* Interactive Rate Triplet Ingestion Drawer */}
-          {showIngestForm && (
+          {showIngestForm ? (
             <section className="bg-white border border-slate-300 rounded-xl p-6 space-y-5">
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -943,7 +944,7 @@ export function ResortsRatesModule({
                 </button>
               </div>
 
-              <form onSubmit={handleSubmitRate} className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <ValidatedForm onSubmit={handleSubmitRate} className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 <label className="space-y-1 text-xs">
                   <span className="font-medium text-slate-700">Property</span>
                   <select
@@ -1057,7 +1058,7 @@ export function ResortsRatesModule({
                     </button>
                   </div>
                 </div>
-              </form>
+              </ValidatedForm>
 
               {ingestFeedback && (
                 <div
@@ -1076,7 +1077,7 @@ export function ResortsRatesModule({
                 </div>
               )}
             </section>
-          )}
+          ) : null}
 
           {/* Two-column Verified Rate Registry & Live Tax Calculator */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

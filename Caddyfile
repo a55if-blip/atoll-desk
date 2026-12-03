@@ -1,0 +1,17 @@
+{
+	auto_https off
+}
+
+:80 {
+	encode zstd gzip
+	basic_auth {
+		{$ATOLL_USERNAME} {$ATOLL_PASSWORD_HASH}
+	}
+	reverse_proxy app:3000
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		Cache-Control "no-store"
+	}
+}

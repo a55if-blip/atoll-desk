@@ -8,8 +8,10 @@ let child: ChildProcess | undefined;
 
 const protectedGet = [
   "/api/me",
+  "/api/system/readiness",
   "/api/finance/state",
   "/api/whatsapp/intel",
+  "/api/whatsapp/bridge-status",
   "/api/whatsapp/web/chats",
   "/api/whatsapp/web/chats/%E100%40lid/messages",
   "/api/leads/interception-report",
@@ -26,6 +28,9 @@ before(async () => {
   const env = {
     ...process.env,
     NODE_ENV: "production",
+    ATOLL_ALLOW_LOCALHOST_API: "true",
+    FIREBASE_PROJECT_ID: "atoll-desk-test-project",
+    FIREBASE_AUDIENCE: "atoll-desk-test-project",
     PORT: String(PORT),
     APP_URL: BASE,
     SQL_DB_NAME: "placeholder",
@@ -74,6 +79,7 @@ test("anonymous GET requests to protected routes return 401", async () => {
   for (const path of protectedGet) {
     const res = await fetch(`${BASE}${path}`);
     assert.equal(res.status, 401, `GET ${path} returned ${res.status}`);
+    assert.match(res.headers.get("cache-control") || "", /no-store/, "GET " + path + " must not be cached");
   }
 });
 
@@ -110,4 +116,15 @@ test("lead export path returns 404 with no-store headers", async () => {
   assert.match(res.headers.get("cache-control") || "", /no-store/);
   const body = await res.text();
   assert.ok(!body.includes("Ahmed"), "lead data leaked in response");
+});
+
+
+test("public finance health probe does not disclose infrastructure metadata", async () => {
+  const res = await fetch(BASE + "/api/finance/health");
+  assert.ok([200, 503].includes(res.status));
+  assert.equal(res.headers.get("x-cloud-sql-project"), null);
+  assert.equal(res.headers.get("x-cloud-sql-region"), null);
+  const body = await res.json();
+  assert.deepEqual(Object.keys(body).sort(), ["ok"]);
+  assert.equal(typeof body.ok, "boolean");
 });
