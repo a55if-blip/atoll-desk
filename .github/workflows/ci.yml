@@ -43,19 +43,15 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-      - name: Install Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: npm ci
       - name: Apply PostgreSQL migrations
         env:
           SQL_HOST: 127.0.0.1
           SQL_DB_NAME: atoll_desk_ci
           SQL_ADMIN_USER: postgres
           SQL_ADMIN_PASSWORD: postgres
-        run: bun run db:migrate
+        run: npm run db:migrate
       - name: Verify encrypted WhatsApp session store
         env:
           SQL_HOST: 127.0.0.1
@@ -65,7 +61,7 @@ jobs:
           SQL_PASSWORD: postgres
           SQL_SSL: "false"
           ATOLL_ALLOW_WHATSAPP_SESSION_STORE_TEST: "true"
-        run: bun run db:verify-whatsapp-session-store
+        run: npm run db:verify-whatsapp-session-store
       - name: Verify Ministry promotion and supplier-rate persistence
         env:
           SQL_HOST: 127.0.0.1
@@ -76,15 +72,15 @@ jobs:
           SQL_SSL: "false"
           FIREBASE_PROJECT_ID: atoll-desk-ci-test-project
           ATOLL_RUN_POSTGRES_INTEGRATION_TEST: "true"
-        run: bunx tsx --test tests/ministry-catalog-postgres.integration.test.ts
+        run: npx tsx --test tests/ministry-catalog-postgres.integration.test.ts
       - name: Type-check
-        run: bun run lint
+        run: npm run lint
       - name: Build frontend
-        run: bun run build
+        run: npm run build
       - name: Audit npm runtime and build dependency graph
         run: npm audit --audit-level=moderate
       - name: Run test suite
-        run: bun run test
+        run: npm run test
       - name: Build Cloud Run container image
         run: >-
           docker build --platform linux/amd64
