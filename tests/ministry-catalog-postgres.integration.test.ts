@@ -131,6 +131,35 @@ test('PostgreSQL promotion and supplier-rate workflow persists evidence, rates a
     const reviewedProperty = review.items.find((item) => item.source_id === sourceId);
     assert.ok(reviewedProperty);
     assert.equal(Number(reviewedProperty.verified_rate_count), 1);
+
+    const conflictCheckIn = futureDate(10);
+    const conflictDate = futureDate(11);
+    await pool.query(
+      `INSERT INTO availability_records
+        (id, property_id, room_category_id, date, state, source, verified_at, restriction_note, min_stay_nights)
+       VALUES ($1, $2, 'beach-villa', $3, 'Unavailable', 'supplier_contract', '2099-01-01T00:00:00Z', 'Newer supplier evidence blocks stale availability', 1)`,
+      [randomUUID(), propertyId, conflictDate],
+    );
+    const conflictedRatePayload = {
+      ...ratePayload,
+      seasonLabel: 'Conflict integration season',
+      availability: { ...ratePayload.availability, checkIn: conflictCheckIn, nights: 3 },
+    };
+    const conflictedRateResponse = await send('/api/platform/catalog/commercial-properties/' + propertyId + '/rates', conflictedRatePayload);
+    assert.equal(conflictedRateResponse.status, 409);
+    const partialAvailability = await pool.query(
+      `SELECT count(*)::int AS count FROM availability_records
+        WHERE property_id = $1 AND room_category_id = 'beach-villa'
+          AND date >= $2 AND date < $3 AND state = 'Available'`,
+      [propertyId, conflictCheckIn, futureDate(13)],
+    );
+    assert.equal(partialAvailability.rows[0].count, 0, 'conflicted rate must not leave a partial set of available nights');
+    const conflictedRates = await pool.query(
+      `SELECT count(*)::int AS count FROM rate_records
+        WHERE property_id = $1 AND season_label = 'Conflict integration season'`,
+      [propertyId],
+    );
+    assert.equal(conflictedRates.rows[0].count, 0, 'conflicted rate must not be persisted');
   } finally {
     try {
       if (propertyId) {
