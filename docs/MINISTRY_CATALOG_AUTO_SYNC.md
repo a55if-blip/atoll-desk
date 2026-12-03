@@ -102,8 +102,7 @@ Both routes require Firebase authentication, verified tenant resolution and
 `platform_superuser` membership. A decision and its `tenant_audit_log` entry are
 written atomically. `approved` means approved for further commercial review
 only; it does not create a `commercial_properties` row, a supplier rate, an
-availability record, or a partner entitlement. A separate evidence-backed
-promotion workflow is still required before anything can be sold or quoted.
+availability record, or a partner entitlement. The evidence-backed promotion and supplier-rate workflow is implemented in PR #4 and has passed CI on its prior commit. It is not merged or deployed, and no production commercial property or live rate has been activated.
 
 
 ## Evidence-backed commercial promotion and supplier rates
