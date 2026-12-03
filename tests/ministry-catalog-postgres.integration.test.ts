@@ -123,6 +123,14 @@ test('PostgreSQL promotion and supplier-rate workflow persists evidence, rates a
     assert.equal(rateRows.rows.length, 1);
     assert.equal(availabilityRows.rows[0].count, 3);
     assert.equal(isCurrentEvidenceBackedSupplierRate(rateRows.rows[0]), true, JSON.stringify(rateRows.rows[0]));
+    const reviewResponse = await fetch('http://127.0.0.1:' + address.port + '/api/platform/catalog/ministry-review?status=promoted&limit=100', {
+      headers: { authorization: 'Bearer integration-token' },
+    });
+    assert.equal(reviewResponse.status, 200);
+    const review = await reviewResponse.json() as { items: Array<Record<string, unknown>> };
+    const reviewedProperty = review.items.find((item) => item.source_id === sourceId);
+    assert.ok(reviewedProperty);
+    assert.equal(Number(reviewedProperty.verified_rate_count), 1);
   } finally {
     try {
       if (propertyId) {
