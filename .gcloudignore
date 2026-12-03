@@ -17,3 +17,6 @@ drizzle
 *.dump
 *.sql
 *.log
+
+# Private operational exports and customer-derived material must be provisioned separately
+private-data

@@ -12,13 +12,12 @@ const ASSET_PATHS = {
   resorts: '/assets/aistudio/resorts_bcee1d0d.csv',
   hotels: '/assets/aistudio/hotels_36926d9b.csv',
   guesthouses: '/assets/aistudio/guesthouses_ed8d8882.csv',
-  playbook: '/assets/aistudio/whatsapp_sales_playbook_7ff22e74.json',
 } as const;
 
 /**
- * Registered company domain, evidenced by the reference microsite:
- * "Maldives Sales and Reservations Agent Pvt Ltd" / sales@reservationsandsales.com.
- * Subdomains generated here are candidate URLs, not verified live sites.
+ * Resort microsite candidate domain only. It is not a tenant identity authority.
+ * Partner/admin workspace routing is resolved from verified tenant_domains records
+ * and is intended to use the platform-owned atolldesk.xyz tenant namespace.
  */
 export const RESERVATIONS_DOMAIN = 'reservationsandsales.com';
 
@@ -292,9 +291,13 @@ export async function loadLeadInterceptionReport(idToken: string): Promise<Inter
   return Array.isArray(data) ? (data as InterceptedLead[]) : [];
 }
 
-export async function loadExtractedPlaybook(): Promise<ExtractedPlaybookJson> {
-  const res = await fetch(ASSET_PATHS.playbook);
-  if (!res.ok) throw new Error(`Failed to fetch WhatsApp sales playbook (${res.status})`);
+export async function loadExtractedPlaybook(idToken: string): Promise<ExtractedPlaybookJson> {
+  if (!idToken) throw new Error('Sign in with an authorized sales account to view the WhatsApp playbook.');
+  const res = await fetch('/api/sales/playbook', {
+    headers: { Authorization: `Bearer ${idToken}`, Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error(`Failed to fetch protected WhatsApp sales playbook (${res.status})`);
   return (await res.json()) as ExtractedPlaybookJson;
 }
 

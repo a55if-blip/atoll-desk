@@ -20,3 +20,6 @@ README*
 .atoll-desk-login.txt
 .env.proxy
 .env.app
+
+# Private operational exports and customer-derived material must be provisioned separately
+private-data

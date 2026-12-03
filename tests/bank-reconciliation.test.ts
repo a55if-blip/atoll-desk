@@ -65,3 +65,22 @@ test('finance-verified or bank-reconciled journals cannot be reversed after part
   assert.match(reversal, /Journal cannot be reversed while reconciled bank statement lines are linked/);
   assert.match(reversal, /Journal cannot be reversed after a finance-verified partner booking attribution/);
 });
+
+
+test('bank reconciliation rejects sub-cent statements and journal lines without tolerance', () => {
+  assert.equal(validateBankFeedJournalMatch({
+    ...base,
+    feed: { ...base.feed, amountUsd: 10.005 },
+    journalLines: [
+      { accountCode: '1010', debitUsd: 10, creditUsd: 0 },
+      { accountCode: '1200', debitUsd: 0, creditUsd: 10 },
+    ],
+  }).error, 'BANK_LINE_AMOUNT_OR_DIRECTION_INVALID');
+  assert.equal(validateBankFeedJournalMatch({
+    ...base,
+    journalLines: [
+      { accountCode: '1010', debitUsd: 10.005, creditUsd: 0 },
+      { accountCode: '1200', debitUsd: 0, creditUsd: 10 },
+    ],
+  }).error, 'JOURNAL_LINE_INVALID');
+});

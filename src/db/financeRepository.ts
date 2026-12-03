@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { getMaldivesTodayIsoDate, getMaldivesTimestamp } from '../utils/businessDate';
+import { centsToUsd, roundUsd, toCents } from '../utils/money.ts';
 import { validateBankFeedJournalMatch } from '../server/bankReconciliation.ts';
 import { db, withTransientDbRetry } from './index.ts';
 import {
@@ -26,7 +27,7 @@ import type {
 
 
 function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100;
+  return roundUsd(n);
 }
 
 function nowStamp(): string {
@@ -56,31 +57,52 @@ export function validateBalancedJournalLines(lines: JournalLine[]): {
       error: 'A double-entry journal requires at least two lines.',
     };
   }
-  let totalDebits = 0;
-  let totalCredits = 0;
+  let debitCents = 0;
+  let creditCents = 0;
   for (const line of lines) {
-    const dr = Number(line.debitUsd || 0);
-    const cr = Number(line.creditUsd || 0);
-    if (!Number.isFinite(dr) || !Number.isFinite(cr) || dr < 0 || cr < 0) {
+    const debit = toCents(Number(line.debitUsd ?? 0));
+    const credit = toCents(Number(line.creditUsd ?? 0));
+    if (debit === null || credit === null || debit < 0 || credit < 0) {
       return {
         valid: false,
-        totalDebits,
-        totalCredits,
-        error: 'Journal line amounts must be valid non-negative USD figures.',
+        totalDebits: centsToUsd(debitCents),
+        totalCredits: centsToUsd(creditCents),
+        error: 'Journal line amounts must be valid non-negative USD cents.',
       };
     }
-    if (dr === 0 && cr === 0) {
+    if (debit === 0 && credit === 0) {
       return {
         valid: false,
-        totalDebits,
-        totalCredits,
+        totalDebits: centsToUsd(debitCents),
+        totalCredits: centsToUsd(creditCents),
         error: 'Each journal line must carry a non-zero debit or credit.',
       };
     }
-    totalDebits = round2(totalDebits + dr);
-    totalCredits = round2(totalCredits + cr);
+    if (debit > 0 && credit > 0) {
+      return {
+        valid: false,
+        totalDebits: centsToUsd(debitCents),
+        totalCredits: centsToUsd(creditCents),
+        error: 'A journal line cannot contain both a debit and a credit.',
+      };
+    }
+    debitCents += debit;
+    creditCents += credit;
+    if (!Number.isSafeInteger(debitCents) || !Number.isSafeInteger(creditCents)) {
+      return { valid: false, totalDebits: 0, totalCredits: 0, error: 'Journal totals exceed the supported USD range.' };
+    }
   }
-  if (Math.abs(totalDebits - totalCredits) > 0.005) {
+  const totalDebits = centsToUsd(debitCents);
+  const totalCredits = centsToUsd(creditCents);
+  if (debitCents <= 0 || creditCents <= 0) {
+    return {
+      valid: false,
+      totalDebits,
+      totalCredits,
+      error: 'Journal totals must be strictly greater than zero.',
+    };
+  }
+  if (debitCents !== creditCents) {
     return {
       valid: false,
       totalDebits,

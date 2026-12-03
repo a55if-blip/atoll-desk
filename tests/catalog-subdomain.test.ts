@@ -57,3 +57,10 @@ test("subdomain assignment is deterministic", () => {
   const second = assignCatalogSubdomains(loadCatalog()).map((p) => p.subdomainUrl);
   assert.deepEqual(first, second);
 });
+
+test('resort microsite hostnames are explicitly separate from tenant identity routing', () => {
+  const policy = readFileSync(new URL('../docs/DOMAIN_ROUTING_POLICY.md', import.meta.url), 'utf8');
+  assert.ok(policy.includes('platform-owned tenant namespace is `atolldesk.xyz`'));
+  assert.ok(policy.includes('`reservationsandsales.com` remains the agency marketing domain'));
+  assert.ok(policy.includes('do not establish tenant identity'));
+});
