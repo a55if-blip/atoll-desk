@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildPartnerRegistrationRows,
   validatePartnerRegistration,
+  validatePartnerProfileUpdate,
   type PartnerRegistrationIdentity,
   type PartnerRegistrationInput,
 } from '../src/server/partnerRegistration.ts';
@@ -126,4 +127,19 @@ test('registration row builder rejects missing verified identity attributes', ()
   assert.throws(() => buildPartnerRegistrationRows({
     registration: validated(), identity: { ...identity, userId: 0 }, now: new Date(), idFactory: () => 'id',
   }), /INVALID_PARTNER_IDENTITY/);
+});
+
+
+test('pending partner profile updates accept only display name and E.164 WhatsApp number', () => {
+  assert.deepEqual(validatePartnerProfileUpdate({
+    displayName: 'Island Travel Group', whatsappE164: '+9607111222', tenantId: 'ignored', status: 'active',
+  }), { displayName: 'Island Travel Group', whatsappE164: '+9607111222' });
+  assert.deepEqual(validatePartnerProfileUpdate({ displayName: ' Island Travel ' }), { displayName: 'Island Travel' });
+  assert.deepEqual(validatePartnerProfileUpdate({ whatsappE164: '+9607111222' }), { whatsappE164: '+9607111222' });
+});
+
+test('pending partner profile updates reject unknown-only, empty and invalid fields', () => {
+  for (const input of [null, [], {}, { tenantId: 'tenant-other' }, { status: 'active' }, { displayName: 'X' }, { whatsappE164: '9607111222' }]) {
+    assert.throws(() => validatePartnerProfileUpdate(input));
+  }
 });

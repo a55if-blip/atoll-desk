@@ -8,6 +8,7 @@ import { getGeminiClient } from './src/server/geminiClient.ts';
 import { type AuthRequest, requireAnyRole, requireAuth } from './src/middleware/auth.ts';
 import { requireTenantAccess } from './src/middleware/tenantAccess.ts';
 import { registerTenantDashboardRoutes } from './src/server/tenantDashboardRoutes.ts';
+import { registerPartnerRegistrationRoutes } from './src/server/partnerRegistrationRoutes.ts';
 import { registerMinistryCatalogAdminRoute } from './src/server/ministryCatalogAdminRoute.ts';
 import { registerTimelinesAiWebhook } from './src/server/timelinesAiWebhook.ts';
 import { and, eq } from 'drizzle-orm';
@@ -275,6 +276,7 @@ async function startServer() {
   });
 
   registerTenantDashboardRoutes(app);
+  registerPartnerRegistrationRoutes(app);
   registerTimelinesAiWebhook(app);
   registerMinistryCatalogAdminRoute(app);
 

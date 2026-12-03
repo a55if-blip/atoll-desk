@@ -221,3 +221,33 @@ test('partner self-registration identity is immutable and protected by a partial
   const journal = readFileSync(new URL('../drizzle/meta/_journal.json', import.meta.url), 'utf8');
   assert.match(journal, /0016_partner_self_registration/);
 });
+
+
+test('partner self-registration routes are registered before the default-deny API guard and do not use tenant access middleware', () => {
+  assert.match(intake, /import \{ registerPartnerRegistrationRoutes \} from '\.\/src\/server\/partnerRegistrationRoutes\.ts'/);
+  const registerIndex = intake.indexOf('registerPartnerRegistrationRoutes(app)');
+  const guardIndex = intake.indexOf("app.use('/api', (req: AuthRequest");
+  assert.ok(registerIndex >= 0 && guardIndex > registerIndex);
+  const registrationRoutes = readFileSync(new URL('../src/server/partnerRegistrationRoutes.ts', import.meta.url), 'utf8');
+  assert.match(registrationRoutes, /app\.post\('\/api\/partners\/register', auth/);
+  assert.match(registrationRoutes, /app\.get\('\/api\/partners\/onboarding', auth/);
+  assert.match(registrationRoutes, /app\.patch\('\/api\/partners\/onboarding', auth/);
+  assert.doesNotMatch(registrationRoutes, /requireTenantAccess/);
+  assert.match(registrationRoutes, /email_verified !== true/);
+  assert.match(registrationRoutes, /isRegistrationHost\(String\(req\.headers\.host/);
+});
+
+
+test('partner registration persistence is atomic and pending profile updates require the exact first-admin membership', () => {
+  const service = readFileSync(new URL('../src/server/partnerRegistration.ts', import.meta.url), 'utf8');
+  assert.match(service, /await db\.transaction\(async \(tx\) => \{/);
+  for (const table of ['tenants', 'tenantDomains', 'tenantMemberships', 'tenantContacts', 'tenantAuditLog']) {
+    assert.match(service, new RegExp('tx\\.insert\\(' + table + '\\)'));
+  }
+  assert.match(service, /eq\(tenantMemberships\.tenantId, ownerTenant\.id\)/);
+  assert.match(service, /eq\(tenantMemberships\.userId, identity\.userId\)/);
+  assert.match(service, /eq\(tenantMemberships\.role, 'partner_admin'\)/);
+  assert.match(service, /eq\(tenantMemberships\.status, 'active'\)/);
+  assert.match(service, /eq\(tenants\.status, 'pending_setup'\)/);
+  assert.match(service, /partner\.registration_profile_updated/);
+});
