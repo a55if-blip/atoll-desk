@@ -60,10 +60,20 @@ export function registerMinistryCatalogAdminRoute(
           WHERE ($1 = 'all' OR review_status = $1)
           ORDER BY last_seen_at DESC, property_name ASC
           LIMIT $2 OFFSET $3`,
-        [requestedStatus, limit, offset],
+        [requestedStatus, limit + 1, offset],
       );
+      const hasMore = result.rows.length > limit;
+      const items = hasMore ? result.rows.slice(0, limit) : result.rows;
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      return res.json({ items: result.rows, limit, offset, reviewOnly: true, commercialPropertiesChanged: false });
+      return res.json({
+        items,
+        limit,
+        offset,
+        hasMore,
+        nextOffset: hasMore ? offset + limit : null,
+        reviewOnly: true,
+        commercialPropertiesChanged: false,
+      });
     } catch (error) {
       console.error('Ministry catalogue review queue failed:', error instanceof Error ? error.name : 'unknown error');
       return res.status(503).json({ error: 'Ministry catalogue review queue is temporarily unavailable.' });
