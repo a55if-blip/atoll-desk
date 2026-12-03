@@ -5,7 +5,7 @@ Date: 2026-12-04 (UTC)
 ## Source and release
 
 - Active work was performed in the existing partner self-registration feature worktree and branch; changes remain separate from the live production service.
-- The related GitHub pull request remains open and draft. Its CI verification passed before this session's final recovery-runner changes; the updated source still requires the normal PR workflow after publication.
+- The related GitHub pull request remains open and draft. The CI workflow for the current published commit passed after the recovery-runner changes were pushed.
 - The latest ready candidate has a tagged test URL but receives no percentage traffic. Production traffic remains 100% on the existing active revision. Exact project, revision, image and artifact identifiers are retained only in the operator-only evidence ledger.
 
 ## Database and recovery
