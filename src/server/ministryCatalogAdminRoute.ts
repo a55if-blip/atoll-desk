@@ -48,6 +48,11 @@ function isIsoDate(value: unknown): value is string {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+export function isActiveIsoDateRange(start: unknown, end: unknown, today: string = getTodayIsoDate()): boolean {
+  if (!isIsoDate(start) || !isIsoDate(end) || !isIsoDate(today)) return false;
+  return start <= today && end >= today && start <= end;
+}
+
 function validRateEvidence(value: unknown): value is PromotionEvidence {
   if (!recentEvidence(value)) return false;
   const checkedAt = Date.parse(value.checkedAt);
@@ -143,13 +148,10 @@ function validatePromotionPayload(body: unknown): {
   }
   if (!validHttpsUrl(property.imageUrl)) return null;
   const agreement = supplierAgreement as Record<string, unknown>;
-  const validFrom = isIsoDate(agreement.validFrom) ? Date.parse(agreement.validFrom + 'T00:00:00Z') : NaN;
-  const validTo = isIsoDate(agreement.validTo) ? Date.parse(agreement.validTo + 'T23:59:59Z') : NaN;
-  const today = Date.now();
   if (typeof agreement.reference !== 'string' || agreement.reference.trim().length < 3 ||
       typeof agreement.supplierName !== 'string' || agreement.supplierName.trim() !== property.supplierName ||
       !validHttpsUrl(agreement.sourceUrl) || typeof agreement.sourceName !== 'string' || agreement.sourceName.trim().length < 3 ||
-      !Number.isFinite(validFrom) || !Number.isFinite(validTo) || validFrom > today || validTo < today || validTo < validFrom ||
+      !isActiveIsoDateRange(agreement.validFrom, agreement.validTo) ||
       !recentEvidence({ url: agreement.sourceUrl, sourceName: agreement.sourceName, checkedAt: agreement.checkedAt, note: agreement.reference })) return null;
   return { property, evidenceByField: evidenceByField as Record<string, PromotionEvidence>, supplierAgreement: agreement as Record<string, string> };
 }
@@ -430,13 +432,10 @@ export function registerMinistryCatalogAdminRoute(
       }
       const room = rooms.find((candidate) => candidate.id === rate.roomCategoryId);
       const agreement = promotionEvidence.supplierAgreement as Record<string, any> | undefined;
-      const today = Date.now();
-      const agreementFrom = isIsoDate(agreement?.validFrom) ? Date.parse(agreement.validFrom + 'T00:00:00Z') : NaN;
-      const agreementTo = isIsoDate(agreement?.validTo) ? Date.parse(agreement.validTo + 'T23:59:59Z') : NaN;
       if (!room || !agreement || agreement.reference !== rate.supplierAgreementReference ||
-          agreement.supplierName !== propertyRow.supplier_name || !Number.isFinite(agreementFrom) || !Number.isFinite(agreementTo) ||
+          agreement.supplierName !== propertyRow.supplier_name || !isActiveIsoDateRange(agreement.validFrom, agreement.validTo) ||
           !recentEvidence({ url: agreement.sourceUrl, sourceName: agreement.sourceName, checkedAt: agreement.checkedAt, note: agreement.reference }) ||
-          agreementFrom > today || agreementTo < today || rate.validFrom < agreement.validFrom || rate.validTo > agreement.validTo) {
+          rate.validFrom < agreement.validFrom || rate.validTo > agreement.validTo) {
         return res.status(409).json({ error: 'The room category or active supplier agreement does not support this rate.' });
       }
       if (rate.terms.occupancy.adults > Number(room.maxAdults) || rate.terms.occupancy.children > Number(room.maxChildren) ||
