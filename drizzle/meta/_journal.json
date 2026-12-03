@@ -113,6 +113,20 @@
       "when": 1796159700000,
       "tag": "0015_treasury_bank_ledger_mapping",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796160000000,
+      "tag": "0016_ministry_catalog_commercial_promotion",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796160300000,
+      "tag": "0017_supplier_rate_evidence",
+      "breakpoints": true
     }
   ]
 }

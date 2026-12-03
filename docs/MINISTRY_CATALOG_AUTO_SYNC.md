@@ -102,5 +102,31 @@ Both routes require Firebase authentication, verified tenant resolution and
 `platform_superuser` membership. A decision and its `tenant_audit_log` entry are
 written atomically. `approved` means approved for further commercial review
 only; it does not create a `commercial_properties` row, a supplier rate, an
-availability record, or a partner entitlement. A separate evidence-backed
-promotion workflow is still required before anything can be sold or quoted.
+availability record, or a partner entitlement. The evidence-backed promotion and supplier-rate workflow is implemented in PR #4 and has passed CI on its prior commit. It is not merged or deployed, and no production commercial property or live rate has been activated.
+
+
+## Evidence-backed commercial promotion and supplier rates
+
+The platform review workflow now supports three distinct gates:
+
+1. Ministry registry approval records an owner-reviewed registry decision only.
+2. `POST /api/platform/catalog/ministry-review/:sourceId/promote` creates a
+   `commercial_properties` row only when every commercial field has a recent
+   HTTPS evidence reference, a current signed supplier agreement is recorded,
+   the room categories include capacity and meal-plan supplements, and the
+   commercial name matches the approved Ministry source. The operation links
+   the source record and writes an audit event atomically. It does not create
+   rates or partner entitlements.
+3. `POST /api/platform/catalog/commercial-properties/:propertyId/rates`
+   accepts only a USD-denominated current supplier-contract rate, the active tax-rule version,
+   matching property transfer/green-tax facts, explicit meal-plan/occupancy,
+   cancellation/payment terms, and fresh date-scoped supplier availability.
+   It writes a `VERIFIED` rate and the specific stay-night availability rows
+   atomically with evidence and audit metadata. Newer availability/stop-sale
+   evidence blocks the write. Unknown dates remain unavailable.
+
+Partner entitlement is separately guarded by a current evidence-backed
+supplier rate (14-day rate TTL, active agreement, current tax-rule version and
+fresh availability evidence). A seeded or legacy rate without the evidence
+columns cannot grant partner access. Entitlement does not imply that every
+future date is available; the quote engine still requires date-scoped records.

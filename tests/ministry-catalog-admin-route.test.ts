@@ -49,7 +49,7 @@ function tenantAccess(tenant: Tenant, onCall?: () => void): RequestHandler {
 }
 
 async function sendReviewRequest(options: {
-  method: 'GET' | 'PATCH';
+  method: 'GET' | 'PATCH' | 'POST';
   path: string;
   tenant?: Tenant;
   query: (text: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
@@ -252,4 +252,194 @@ test('platformReviewDecisionUpdatesStagingAndAuditAtomicallyWithoutPromotion', a
   assert.match(statement, /INSERT INTO tenant_audit_log/);
   assert.equal(values[1], 'approved');
   assert.equal(values[3], 'abc@atolldesk.xyz');
+});
+
+function validPromotionPayload(name: string) {
+  const checkedAt = new Date().toISOString();
+  const property = {
+    name,
+    atoll: 'North Malé Atoll',
+    kind: 'resort',
+    starRating: 5,
+    transferType: 'Speedboat',
+    transferReturnAdultUsd: 250,
+    transferReturnChildUsd: 125,
+    greenTaxPerPaxNightUsd: 12,
+    defaultCommissionPct: 10,
+    imageUrl: 'https://resort.example/images/main.jpg',
+    imageAlt: 'Resort beachfront villas',
+    supplierName: 'Example Resort Reservations',
+    rooms: [{ id: 'beach-villa', name: 'Beach Villa', maxAdults: 2, maxChildren: 1, sqm: 100, mealPlanRatesUsd: { BB: 0, HB: 50, FB: 100, AI: 150 } }],
+  };
+  const evidenceByField = Object.fromEntries(
+    Object.keys(property).map((field) => [field, {
+      url: 'https://resort.example/' + field,
+      sourceName: 'Official resort source',
+      checkedAt,
+      note: 'Reviewed against the official source',
+    }]),
+  );
+  return {
+    property,
+    evidenceByField,
+    supplierAgreement: {
+      reference: 'SUPPLIER-CONTRACT-2026-01',
+      supplierName: property.supplierName,
+      validFrom: '2026-01-01',
+      validTo: '2027-12-31',
+      sourceUrl: 'https://resort.example/agent-contract.pdf',
+      sourceName: 'Signed supplier agreement',
+      checkedAt,
+    },
+  };
+}
+
+test('promotionRequiresFieldEvidenceAndAnActiveSupplierAgreement', async () => {
+  let queryCalls = 0;
+  const payload = validPromotionPayload('Example Resort');
+  delete (payload.evidenceByField as Record<string, unknown>).transferReturnAdultUsd;
+  const response = await sendReviewRequest({
+    method: 'POST',
+    path: '/api/platform/catalog/ministry-review/' + 'a'.repeat(64) + '/promote',
+    body: payload,
+    query: async () => { queryCalls += 1; return { rows: [] }; },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(queryCalls, 0);
+});
+
+test('platformPromotionCreatesOnlyTheCommercialPropertyAndAuditLink', async () => {
+  let statement = '';
+  let values: unknown[] = [];
+  const payload = validPromotionPayload('Example Resort');
+  const response = await sendReviewRequest({
+    method: 'POST',
+    path: '/api/platform/catalog/ministry-review/' + 'a'.repeat(64) + '/promote',
+    body: payload,
+    query: async (sql, params) => {
+      statement = sql;
+      values = params ?? [];
+      return { rows: [{ source_id: 'a'.repeat(64), commercial_property_id: 'new-property-id', property_name: 'Example Resort' }] };
+    },
+  });
+  assert.equal(response.status, 201);
+  const body = await response.json() as Record<string, unknown>;
+  assert.equal(body.promotionPerformed, true);
+  assert.equal(body.ratesChanged, false);
+  assert.equal(body.partnerEntitlementsChanged, false);
+  assert.match(statement, /INSERT INTO commercial_properties/);
+  assert.match(statement, /UPDATE ministry_catalog_staging/);
+  assert.match(statement, /INSERT INTO tenant_audit_log/);
+  assert.doesNotMatch(statement, /INSERT INTO rate_records/);
+  assert.doesNotMatch(statement, /INSERT INTO tenant_property_entitlements/);
+  assert.equal(values[0], 'a'.repeat(64));
+  assert.equal(values[2], 'Example Resort');
+  assert.match(statement, /lower\(btrim\(property_name\)\) = lower\(btrim\(\$3\)\)/);
+});
+
+test('partnerAdminCannotPromoteMinistryRecords', async () => {
+  let queryCalls = 0;
+  const response = await sendReviewRequest({
+    method: 'POST',
+    path: '/api/platform/catalog/ministry-review/' + 'a'.repeat(64) + '/promote',
+    tenant: partnerTenant,
+    body: validPromotionPayload('Example Resort'),
+    query: async () => { queryCalls += 1; return { rows: [] }; },
+  });
+  assert.equal(response.status, 403);
+  assert.equal(queryCalls, 0);
+});
+
+function validRatePayload() {
+  const checkedAt = new Date().toISOString();
+  const checkIn = new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString().slice(0, 10);
+  return {
+    currency: 'USD',
+    supplierAgreementReference: 'SUPPLIER-CONTRACT-2026-01',
+    roomCategoryId: 'beach-villa',
+    seasonLabel: '2027 Standard Season',
+    validFrom: checkIn,
+    validTo: new Date(Date.now() + 60 * 24 * 60 * 60_000).toISOString().slice(0, 10),
+    rateUsd: 850,
+    taxRuleVersion: 'MV-TAX-2025-V1',
+    offerNote: 'Supplier net rate; beverages excluded',
+    rateEvidence: { url: 'https://resort.example/agent-portal/rates', sourceName: 'Supplier agent portal', checkedAt, note: 'Rate confirmation downloaded today' },
+    terms: {
+      mealPlan: 'FB',
+      occupancy: { adults: 2, children: 1 },
+      taxes: { serviceChargePct: 0.1, tgstPct: 0.17, greenTaxPerPaxNightUsd: 12, included: false },
+      transfer: { type: 'Speedboat', adultUsd: 250, childUsd: 125, included: false },
+      cancellationPolicy: 'Fully chargeable within 14 days of arrival',
+      paymentTerms: 'Full prepayment 14 days before arrival',
+      stopSale: false, supplyChannel: 'local_agency',
+    },
+    availability: {
+      state: 'Available', checkIn, nights: 5, minStayNights: 3,
+      sourceUrl: 'https://resort.example/agent-portal/availability',
+      sourceName: 'Supplier live availability', checkedAt, note: 'Supplier confirmed all five nights available',
+    },
+  };
+}
+
+test('verifiedRateRequiresFreshSupplierAndDateScopedAvailabilityEvidence', async () => {
+  let queryCalls = 0;
+  const payload = validRatePayload();
+  payload.availability.checkedAt = '2020-01-01T00:00:00.000Z';
+  const response = await sendReviewRequest({
+    method: 'POST',
+    path: '/api/platform/catalog/commercial-properties/property-1/rates',
+    body: payload,
+    query: async () => { queryCalls += 1; return { rows: [] }; },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(queryCalls, 0);
+});
+
+test('platformCanCreateVerifiedRateWithAvailabilityAndAuditEvidence', async () => {
+  let calls = 0;
+  const statements: string[] = [];
+  const payload = validRatePayload();
+  const response = await sendReviewRequest({
+    method: 'POST',
+    path: '/api/platform/catalog/commercial-properties/property-1/rates',
+    body: payload,
+    query: async (sql) => {
+      calls += 1;
+      statements.push(sql);
+      if (calls === 1) return { rows: [{
+        id: 'property-1', supplier_name: 'Example Resort Reservations',
+        transfer_type: 'Speedboat', transfer_return_adult_usd: 250,
+        transfer_return_child_usd: 125, green_tax_per_pax_night_usd: 12,
+        rooms_json: JSON.stringify([{ id: 'beach-villa', name: 'Beach Villa', maxAdults: 2, maxChildren: 1, sqm: 100, mealPlanRatesUsd: { BB: 0, HB: 50, FB: 100, AI: 150 } }]),
+        promotion_evidence_json: JSON.stringify({ supplierAgreement: {
+          reference: 'SUPPLIER-CONTRACT-2026-01', supplierName: 'Example Resort Reservations',
+          validFrom: '2026-01-01', validTo: '2027-12-31', sourceUrl: 'https://resort.example/contract.pdf',
+          sourceName: 'Signed supplier agreement', checkedAt: new Date().toISOString(),
+        } }),
+      }] };
+      return { rows: [{ id: 'rate-record-1', availability_rows_written: 5 }] };
+    },
+  });
+  assert.equal(response.status, 201);
+  const body = await response.json() as Record<string, unknown>;
+  assert.equal(body.status, 'VERIFIED');
+  assert.equal(body.availabilityRowsWritten, 5);
+  assert.equal(calls, 2);
+  assert.match(statements[0], /review_status = 'promoted'/);
+  assert.match(statements[1], /INSERT INTO rate_records/);
+  assert.match(statements[1], /INSERT INTO availability_records/);
+  assert.match(statements[1], /INSERT INTO tenant_audit_log/);
+});
+
+test('partnerAdminCannotCreateSupplierRates', async () => {
+  let queryCalls = 0;
+  const response = await sendReviewRequest({
+    method: 'POST',
+    path: '/api/platform/catalog/commercial-properties/property-1/rates',
+    tenant: partnerTenant,
+    body: validRatePayload(),
+    query: async () => { queryCalls += 1; return { rows: [] }; },
+  });
+  assert.equal(response.status, 403);
+  assert.equal(queryCalls, 0);
 });

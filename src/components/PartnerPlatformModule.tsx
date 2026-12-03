@@ -23,6 +23,14 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
   const [ministryOffset, setMinistryOffset] = useState(0);
   const [ministryHasMore, setMinistryHasMore] = useState(false);
   const [ministrySyncing, setMinistrySyncing] = useState(false);
+  const [promotingSourceId, setPromotingSourceId] = useState<string | null>(null);
+  const [promotionPayload, setPromotionPayload] = useState('');
+  const [promotionSubmitting, setPromotionSubmitting] = useState(false);
+  const [rateSourceId, setRateSourceId] = useState<string | null>(null);
+  const [ratePayload, setRatePayload] = useState('');
+  const [rateSubmitting, setRateSubmitting] = useState(false);
+  const [entitlementPartnerId, setEntitlementPartnerId] = useState('');
+  const [entitlementSubmitting, setEntitlementSubmitting] = useState<string | null>(null);
 
   const api = useCallback(async (path: string, method = 'GET', body?: unknown) => {
     const token = await getIdToken();
@@ -92,6 +100,100 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
       await refreshMinistryQueue('pending_review', 0);
     } catch (err) { setError(err instanceof Error ? err.message : 'Ministry catalogue sync failed.'); }
     finally { setMinistrySyncing(false); }
+  };
+
+  const beginMinistryPromotion = (item: any) => {
+    const checkedAt = new Date().toISOString();
+    const fields = ['name', 'atoll', 'kind', 'starRating', 'transferType', 'transferReturnAdultUsd', 'transferReturnChildUsd', 'greenTaxPerPaxNightUsd', 'defaultCommissionPct', 'imageUrl', 'imageAlt', 'supplierName', 'rooms'];
+    const template = {
+      property: {
+        name: item.property_name || '', atoll: '', kind: item.facility_type || 'resort', starRating: 0,
+        transferType: '', transferReturnAdultUsd: 0, transferReturnChildUsd: 0,
+        greenTaxPerPaxNightUsd: 0, defaultCommissionPct: 0, imageUrl: '', imageAlt: '',
+        supplierName: '', rooms: [{ id: '', name: '', maxAdults: 2, maxChildren: 0, sqm: 0, mealPlanRatesUsd: { BB: 0, HB: 0, FB: 0, AI: 0 } }],
+      },
+      evidenceByField: Object.fromEntries(fields.map((field) => [field, { url: '', sourceName: '', checkedAt, note: '' }])),
+      supplierAgreement: { reference: '', supplierName: '', validFrom: '', validTo: '', sourceUrl: '', sourceName: '', checkedAt },
+    };
+    setPromotingSourceId(item.source_id);
+    setPromotionPayload(JSON.stringify(template, null, 2));
+  };
+
+  const submitMinistryPromotion = async (item: any) => {
+    let payload: unknown;
+    try { payload = JSON.parse(promotionPayload); }
+    catch { setError('Promotion details must be valid JSON.'); return; }
+    if (!window.confirm('Create a commercial catalogue record for ' + item.property_name + '? This does not create a rate or partner entitlement.')) return;
+    setPromotionSubmitting(true);
+    try {
+      await api('/api/platform/catalog/ministry-review/' + encodeURIComponent(item.source_id) + '/promote', 'POST', payload);
+      setNotice('Commercial catalogue record created for ' + item.property_name + '. Rates and partner entitlements remain unassigned.');
+      setPromotingSourceId(null);
+      setPromotionPayload('');
+      await refreshMinistryQueue(ministryStatus, ministryOffset);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to promote this Ministry record.'); }
+    finally { setPromotionSubmitting(false); }
+  };
+
+  const beginSupplierRate = (item: any) => {
+    let rooms: any[] = [];
+    let promotionEvidence: any = {};
+    try { rooms = JSON.parse(item.commercial_rooms_json || '[]'); promotionEvidence = JSON.parse(item.promotion_evidence_json || '{}'); }
+    catch { setError('Commercial property evidence could not be read.'); return; }
+    const agreementReference = promotionEvidence.supplierAgreement?.reference || '';
+    if (!agreementReference || !rooms.length) { setError('A promoted property with an active supplier agreement and room categories is required.'); return; }
+    const checkedAt = new Date().toISOString();
+    const template = {
+      currency: 'USD',
+      supplierAgreementReference: agreementReference,
+      roomCategoryId: rooms[0].id || '',
+      seasonLabel: '',
+      validFrom: new Intl.DateTimeFormat('en-CA', { timeZone: 'Indian/Maldives', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
+      validTo: '',
+      rateUsd: 0,
+      taxRuleVersion: 'MV-TAX-2025-V1',
+      offerNote: '',
+      rateEvidence: { url: '', sourceName: '', checkedAt, note: '' },
+      terms: {
+        mealPlan: 'FB', occupancy: { adults: 2, children: 0 },
+        taxes: { serviceChargePct: 0.1, tgstPct: 0.17, greenTaxPerPaxNightUsd: Number(item.commercial_green_tax_usd), included: false },
+        transfer: { type: item.commercial_transfer_type, adultUsd: Number(item.commercial_transfer_adult_usd), childUsd: Number(item.commercial_transfer_child_usd), included: false },
+        cancellationPolicy: '', paymentTerms: '', stopSale: false, supplyChannel: 'local_agency',
+        taxResidencyEvidence: { url: '', sourceName: '', checkedAt, note: '' },
+      },
+      availability: { state: 'Available', checkIn: '', nights: 1, minStayNights: 1, sourceUrl: '', sourceName: '', checkedAt, note: '' },
+    };
+    setRateSourceId(item.source_id);
+    setRatePayload(JSON.stringify(template, null, 2));
+  };
+
+  const submitSupplierRate = async (item: any) => {
+    let body: unknown;
+    try { body = JSON.parse(ratePayload); }
+    catch { setError('Supplier rate details must be valid JSON.'); return; }
+    if (!window.confirm('Save this supplier rate and the date-scoped available nights for ' + item.property_name + '?')) return;
+    setRateSubmitting(true);
+    try {
+      const result = await api('/api/platform/catalog/commercial-properties/' + encodeURIComponent(item.commercial_property_id) + '/rates', 'POST', body);
+      setNotice('Supplier rate verified and ' + result.availabilityRowsWritten + ' availability nights recorded. Partner access remains a separate approval.');
+      setRateSourceId(null);
+      setRatePayload('');
+      await refreshMinistryQueue(ministryStatus, ministryOffset);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to verify supplier rate.'); }
+    finally { setRateSubmitting(false); }
+  };
+
+  const grantPartnerProperty = async (item: any) => {
+    if (!entitlementPartnerId) { setError('Select a partner before approving access.'); return; }
+    if (!window.confirm('Grant this partner access to ' + item.property_name + '? A current evidence-backed supplier rate is required.')) return;
+    setEntitlementSubmitting(item.source_id);
+    try {
+      await api('/api/platform/partners/' + encodeURIComponent(entitlementPartnerId) + '/properties/' + encodeURIComponent(item.commercial_property_id) + '/entitle', 'POST', {});
+      setNotice('Partner resort entitlement approved for ' + item.property_name + '.');
+      await load();
+      await refreshMinistryQueue(ministryStatus, ministryOffset);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to approve partner entitlement.'); }
+    finally { setEntitlementSubmitting(null); }
   };
 
   const decideMinistryRecord = async (sourceId: string, decision: 'approve' | 'reject', name: string) => {
@@ -338,7 +440,7 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
               <button onClick={() => void syncMinistryCatalog()} disabled={ministrySyncing} className="rounded-lg bg-teal-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{ministrySyncing ? 'Syncing…' : 'Sync official registry'}</button>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2">
-              <label className="text-xs text-slate-600">Review status<select value={ministryStatus} onChange={(event) => { setMinistryStatus(event.target.value); void refreshMinistryQueue(event.target.value, 0); }} className="ml-2 rounded-lg border border-slate-300 px-2 py-2 text-xs"><option value="pending_review">Pending review</option><option value="approved">Approved for commercial review</option><option value="rejected">Rejected</option><option value="all">All records</option></select></label>
+              <label className="text-xs text-slate-600">Review status<select value={ministryStatus} onChange={(event) => { setMinistryStatus(event.target.value); void refreshMinistryQueue(event.target.value, 0); }} className="ml-2 rounded-lg border border-slate-300 px-2 py-2 text-xs"><option value="pending_review">Pending review</option><option value="approved">Approved for commercial review</option><option value="rejected">Rejected</option><option value="promoted">Promoted</option><option value="all">All records</option></select></label>
               <button onClick={() => void refreshMinistryQueue()} className="rounded-lg border border-slate-300 px-3 py-2 text-xs">Refresh queue</button>
               <span className="text-xs text-slate-500">{ministryLoading ? 'Loading records…' : (ministryItems.length ? 'Showing ' + (ministryOffset + 1) + '–' + (ministryOffset + ministryItems.length) : 'No records') + ' · maximum 50 per page'}</span>
             </div>
@@ -347,6 +449,10 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
                 <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="font-medium text-slate-900">{item.property_name}</h3><p className="mt-1 text-xs text-slate-500">{item.facility_type} · {item.location} · {item.operating_status}</p><p className="mt-1 text-xs text-slate-500">{item.rooms == null ? 'Rooms not listed' : item.rooms + ' rooms'} · {item.beds == null ? 'Beds not listed' : item.beds + ' beds'} · {item.berths == null ? 'Berths not listed' : item.berths + ' berths'}</p><p className="mt-1 text-xs text-slate-500">{item.operator || 'Operator not listed'}{item.registration_number ? ' · Registration ' + item.registration_number : ''}</p></div><span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] text-slate-700">{item.review_status}</span></div>
                 <div className="mt-2 flex flex-wrap gap-3 text-xs">{item.website && <a href={item.website} target="_blank" rel="noreferrer" className="text-teal-800 underline">Facility website</a>}<a href={item.source_url} target="_blank" rel="noreferrer" className="text-teal-800 underline">Ministry source</a>{item.source_csv_url && <a href={item.source_csv_url} target="_blank" rel="noreferrer" className="text-teal-800 underline">Source CSV</a>}</div>
                 {item.review_status === 'pending_review' && <div className="mt-3 flex flex-wrap gap-2"><button onClick={() => void decideMinistryRecord(item.source_id, 'approve', item.property_name)} className="rounded-lg bg-teal-900 px-3 py-2 text-xs font-semibold text-white">Approve for commercial review</button><button onClick={() => void decideMinistryRecord(item.source_id, 'reject', item.property_name)} className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-800">Reject record</button></div>}
+                {item.review_status === 'approved' && <div className="mt-3"><button onClick={() => beginMinistryPromotion(item)} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white">Prepare commercial promotion</button></div>}
+                {item.review_status === 'promoted' && <div className="mt-3 space-y-3"><p className="text-xs text-slate-600">Commercial property: {item.commercial_property_id || 'linked'} · current evidence-backed rates: {Number(item.verified_rate_count || 0)}. Availability is date-scoped; no partner access is automatic.</p><div className="flex flex-wrap items-center gap-2"><button onClick={() => beginSupplierRate(item)} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white">Prepare current supplier rate</button><select value={entitlementPartnerId} onChange={(event) => setEntitlementPartnerId(event.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs"><option value="">Select partner</option>{(payload.partners || []).map((partner: any) => <option key={partner.id} value={partner.id}>{partner.displayName || partner.name || partner.slug}</option>)}</select><button onClick={() => void grantPartnerProperty(item)} disabled={!Number(item.verified_rate_count || 0) || !entitlementPartnerId || entitlementSubmitting === item.source_id} className="rounded-lg border border-teal-700 px-3 py-2 text-xs font-semibold text-teal-900 disabled:opacity-40">{entitlementSubmitting === item.source_id ? 'Approving…' : 'Approve partner entitlement'}</button></div></div>}
+                {rateSourceId === item.source_id && <div className="mt-4 rounded-lg border border-slate-300 bg-slate-50 p-3"><p className="text-xs text-slate-600">Use a supplier rate confirmed within 24 hours, an active signed supplier agreement, matching property tax/transfer terms, and a date-specific availability confirmation. The tax rule must match the active engine rule. Stop-sale and unknown availability are rejected.</p><textarea rows={18} value={ratePayload} onChange={(event) => setRatePayload(event.target.value)} className="mt-3 w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-[11px]" spellCheck={false} /><div className="mt-3 flex flex-wrap gap-2"><button onClick={() => void submitSupplierRate(item)} disabled={rateSubmitting} className="rounded-lg bg-teal-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{rateSubmitting ? 'Verifying…' : 'Validate supplier rate & availability'}</button><button onClick={() => { setRateSourceId(null); setRatePayload(''); }} className="rounded-lg border border-slate-300 px-3 py-2 text-xs">Cancel</button></div></div>}
+                {promotingSourceId === item.source_id && <div className="mt-4 rounded-lg border border-slate-300 bg-slate-50 p-3"><p className="text-xs text-slate-600">Complete the JSON with commercial facts and a recent HTTPS source for every field. An active supplier agreement is mandatory. Promotion creates a catalogue record only; rate records and partner access are separate approvals.</p><textarea rows={18} value={promotionPayload} onChange={(event) => setPromotionPayload(event.target.value)} className="mt-3 w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-[11px]" spellCheck={false} /><div className="mt-3 flex flex-wrap gap-2"><button onClick={() => void submitMinistryPromotion(item)} disabled={promotionSubmitting} className="rounded-lg bg-teal-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{promotionSubmitting ? 'Promoting…' : 'Validate evidence & promote'}</button><button onClick={() => { setPromotingSourceId(null); setPromotionPayload(''); }} className="rounded-lg border border-slate-300 px-3 py-2 text-xs">Cancel</button></div></div>}
               </article>)}
               {!ministryLoading && !ministryItems.length && <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No records in this review filter. Run the official registry sync to stage the latest Ministry data.</p>}
             </div>

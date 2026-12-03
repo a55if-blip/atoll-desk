@@ -66,6 +66,17 @@ jobs:
           SQL_SSL: "false"
           ATOLL_ALLOW_WHATSAPP_SESSION_STORE_TEST: "true"
         run: bun run db:verify-whatsapp-session-store
+      - name: Verify Ministry promotion and supplier-rate persistence
+        env:
+          SQL_HOST: 127.0.0.1
+          SQL_PORT: "5432"
+          SQL_DB_NAME: atoll_desk_ci
+          SQL_USER: postgres
+          SQL_PASSWORD: postgres
+          SQL_SSL: "false"
+          FIREBASE_PROJECT_ID: atoll-desk-ci-test-project
+          ATOLL_RUN_POSTGRES_INTEGRATION_TEST: "true"
+        run: bunx tsx --test tests/ministry-catalog-postgres.integration.test.ts
       - name: Type-check
         run: bun run lint
       - name: Build frontend

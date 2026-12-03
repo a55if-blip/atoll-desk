@@ -6,13 +6,14 @@ import type { AuthRequest } from '../middleware/auth.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { requireTenantAccess } from '../middleware/tenantAccess.ts';
 import { evaluateSubdomainReleaseEligibility, isValidProfitMarginSplit, normalizeRequestHostname } from './tenantPolicy.ts';
+import { isCurrentEvidenceBackedSupplierRate } from './partnerEntitlementPolicy.ts';
 import { createVerifiedPartnerPerformanceSnapshot, isPartnerPerformanceSnapshotCurrent, loadPartnerPerformanceMetrics } from './partnerPerformance.ts';
 import { fetchGoogleAdsCampaignMetrics, fetchYandexDirectCampaignMetrics } from './adsProviderClients.ts';
 import { decryptLeadContact, parseLeadContactKeyring } from './tenantLeadContactCrypto.ts';
 import { db } from '../db/index.ts';
 import { findTenantDomainByHostname } from '../db/tenantRepository.ts';
 import {
-  commercialProperties, tenantPropertyEntitlements, tenants, tenantDomains, tenantMemberships, tenantContacts,
+  commercialProperties, rateRecords, tenantPropertyEntitlements, tenants, tenantDomains, tenantMemberships, tenantContacts,
   bookingFinanceLinks, journalEntries, bankFeedLines,
   tenantSubdomains, tenantSubdomainAllocations, tenantSubdomainRequests,
   tenantPerformanceSnapshots, tenantGrowthPolicies, tenantCommissionTerms, tenantAuditLog, tenantLeads, tenantBookingAttributions,
@@ -830,6 +831,21 @@ export function registerTenantDashboardRoutes(app: Application) {
         .where(eq(commercialProperties.id, req.params.propertyId)).limit(1);
       if (!partner.length || !property.length) return res.status(404).json({ error: 'Partner or property was not found.' });
       await db.transaction(async (tx) => {
+        const candidateRates = await tx.select({
+          status: rateRecords.status,
+          sourceTier: rateRecords.sourceTier,
+          validFrom: rateRecords.validFrom,
+          validTo: rateRecords.validTo,
+          collectedAt: rateRecords.collectedAt,
+          taxRuleVersion: rateRecords.taxRuleVersion,
+          supplierAgreementReference: rateRecords.supplierAgreementReference,
+          evidenceJson: rateRecords.evidenceJson,
+          verifiedAt: rateRecords.verifiedAt,
+          verifiedByEmail: rateRecords.verifiedByEmail,
+        }).from(rateRecords).where(eq(rateRecords.propertyId, req.params.propertyId));
+        if (!candidateRates.some((rate) => isCurrentEvidenceBackedSupplierRate(rate))) {
+          throw new Error('CURRENT_EVIDENCE_BACKED_RATE_REQUIRED');
+        }
         await tx.insert(tenantPropertyEntitlements).values({
           id: crypto.randomUUID(), tenantId: req.params.tenantId, propertyId: req.params.propertyId,
           status: 'active', approvedByEmail: String(req.user?.email || '').toLowerCase(), approvedAt: new Date(),
@@ -841,6 +857,9 @@ export function registerTenantDashboardRoutes(app: Application) {
       });
       res.status(201).json({ status: 'active' });
     } catch (error) {
+      if (error instanceof Error && error.message === 'CURRENT_EVIDENCE_BACKED_RATE_REQUIRED') {
+        return res.status(409).json({ error: 'A current evidence-backed supplier rate is required before partner access can be approved.' });
+      }
       console.error('Property entitlement update failed:', error);
       res.status(503).json({ error: 'Unable to assign property to partner.' });
     }
