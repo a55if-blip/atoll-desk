@@ -17,6 +17,12 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
   const [businessReason, setBusinessReason] = useState('');
   const [domainChallenge, setDomainChallenge] = useState<any>(null);
   const [pendingInvite, setPendingInvite] = useState<any>(null);
+  const [ministryItems, setMinistryItems] = useState<any[]>([]);
+  const [ministryStatus, setMinistryStatus] = useState('pending_review');
+  const [ministryLoading, setMinistryLoading] = useState(false);
+  const [ministryOffset, setMinistryOffset] = useState(0);
+  const [ministryHasMore, setMinistryHasMore] = useState(false);
+  const [ministrySyncing, setMinistrySyncing] = useState(false);
 
   const api = useCallback(async (path: string, method = 'GET', body?: unknown) => {
     const token = await getIdToken();
@@ -41,6 +47,18 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
       setMode(nextMode);
       const data = await api(nextMode === 'platform' ? '/api/platform/dashboard' : '/api/partner/dashboard');
       setPayload(data);
+      if (nextMode === 'platform') {
+        setMinistryLoading(true);
+        try {
+          const review = await api('/api/platform/catalog/ministry-review?status=pending_review&limit=50&offset=0');
+          setMinistryItems(review.items || []);
+          setMinistryOffset(0);
+          setMinistryHasMore(Boolean(review.hasMore));
+        } catch (reviewError) {
+          setMinistryItems([]);
+          setError(reviewError instanceof Error ? reviewError.message : 'Ministry review queue is unavailable.');
+        } finally { setMinistryLoading(false); }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load dashboard.');
       try {
@@ -54,6 +72,39 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
 
   useEffect(() => { void load(); }, [load]);
 
+  const refreshMinistryQueue = async (status = ministryStatus, offset = ministryOffset) => {
+    setMinistryLoading(true);
+    try {
+      const review = await api('/api/platform/catalog/ministry-review?status=' + encodeURIComponent(status) + '&limit=50&offset=' + offset);
+      setMinistryItems(review.items || []);
+      setMinistryOffset(offset);
+      setMinistryHasMore(Boolean(review.hasMore));
+    } catch (err) { setError(err instanceof Error ? err.message : 'Ministry review queue is unavailable.'); }
+    finally { setMinistryLoading(false); }
+  };
+
+  const syncMinistryCatalog = async () => {
+    setMinistrySyncing(true);
+    try {
+      const result = await api('/api/platform/catalog/ministry-sync', 'POST', {});
+      setNotice('Official Ministry registry staged: ' + result.staged + ' records. Human review remains required; no rates or sellable properties changed.');
+      setMinistryStatus('pending_review');
+      await refreshMinistryQueue('pending_review', 0);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Ministry catalogue sync failed.'); }
+    finally { setMinistrySyncing(false); }
+  };
+
+  const decideMinistryRecord = async (sourceId: string, decision: 'approve' | 'reject', name: string) => {
+    const verb = decision === 'approve' ? 'approve this record for further commercial review' : 'reject this source record';
+    if (!window.confirm('Do you want to ' + verb + '? This does not create a sellable property, rate or partner entitlement.')) return;
+    const note = window.prompt('Audit note (optional):', '');
+    if (note === null) return;
+    try {
+      await api('/api/platform/catalog/ministry-review/' + encodeURIComponent(sourceId), 'PATCH', { decision, note });
+      setNotice('Review decision saved for ' + name + '. No commercial property, rate or partner entitlement was created.');
+      await refreshMinistryQueue();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save Ministry review decision.'); }
+  };
 
   const acceptInvitation = async () => {
     try {
@@ -281,6 +332,27 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
             <Stat label="Pending release requests" value={String((payload.partners || []).reduce((n: number, p: any) => n + (p.pendingSubdomainRequests?.length || 0), 0))} detail="Awaiting owner decision" />
             <Stat label="Verified performance" value={String((payload.partners || []).filter((p: any) => p.performanceStatus === 'verified').length)} detail="Partners with verified snapshots" />
           </div>
+          <section className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><h2 className="font-semibold">Ministry of Tourism · facility review</h2><p className="mt-1 max-w-3xl text-xs text-slate-500">Official registry facts only. Approval marks a record as ready for separate commercial verification; it does not add it to the sellable portfolio or verify rates, availability, taxes or transfers.</p></div>
+              <button onClick={() => void syncMinistryCatalog()} disabled={ministrySyncing} className="rounded-lg bg-teal-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{ministrySyncing ? 'Syncing…' : 'Sync official registry'}</button>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <label className="text-xs text-slate-600">Review status<select value={ministryStatus} onChange={(event) => { setMinistryStatus(event.target.value); void refreshMinistryQueue(event.target.value, 0); }} className="ml-2 rounded-lg border border-slate-300 px-2 py-2 text-xs"><option value="pending_review">Pending review</option><option value="approved">Approved for commercial review</option><option value="rejected">Rejected</option><option value="all">All records</option></select></label>
+              <button onClick={() => void refreshMinistryQueue()} className="rounded-lg border border-slate-300 px-3 py-2 text-xs">Refresh queue</button>
+              <span className="text-xs text-slate-500">{ministryLoading ? 'Loading records…' : (ministryItems.length ? 'Showing ' + (ministryOffset + 1) + '–' + (ministryOffset + ministryItems.length) : 'No records') + ' · maximum 50 per page'}</span>
+            </div>
+            <div className="mt-4 space-y-3">
+              {ministryItems.map((item: any) => <article key={item.source_id} className="rounded-lg border border-slate-200 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="font-medium text-slate-900">{item.property_name}</h3><p className="mt-1 text-xs text-slate-500">{item.facility_type} · {item.location} · {item.operating_status}</p><p className="mt-1 text-xs text-slate-500">{item.rooms == null ? 'Rooms not listed' : item.rooms + ' rooms'} · {item.beds == null ? 'Beds not listed' : item.beds + ' beds'} · {item.berths == null ? 'Berths not listed' : item.berths + ' berths'}</p><p className="mt-1 text-xs text-slate-500">{item.operator || 'Operator not listed'}{item.registration_number ? ' · Registration ' + item.registration_number : ''}</p></div><span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] text-slate-700">{item.review_status}</span></div>
+                <div className="mt-2 flex flex-wrap gap-3 text-xs">{item.website && <a href={item.website} target="_blank" rel="noreferrer" className="text-teal-800 underline">Facility website</a>}<a href={item.source_url} target="_blank" rel="noreferrer" className="text-teal-800 underline">Ministry source</a>{item.source_csv_url && <a href={item.source_csv_url} target="_blank" rel="noreferrer" className="text-teal-800 underline">Source CSV</a>}</div>
+                {item.review_status === 'pending_review' && <div className="mt-3 flex flex-wrap gap-2"><button onClick={() => void decideMinistryRecord(item.source_id, 'approve', item.property_name)} className="rounded-lg bg-teal-900 px-3 py-2 text-xs font-semibold text-white">Approve for commercial review</button><button onClick={() => void decideMinistryRecord(item.source_id, 'reject', item.property_name)} className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-800">Reject record</button></div>}
+              </article>)}
+              {!ministryLoading && !ministryItems.length && <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No records in this review filter. Run the official registry sync to stage the latest Ministry data.</p>}
+            </div>
+            <div className="mt-4 flex items-center justify-between gap-3"><button onClick={() => void refreshMinistryQueue(ministryStatus, Math.max(0, ministryOffset - 50))} disabled={ministryLoading || ministryOffset === 0} className="rounded-lg border border-slate-300 px-3 py-2 text-xs disabled:opacity-40">Previous</button><button onClick={() => void refreshMinistryQueue(ministryStatus, ministryOffset + 50)} disabled={ministryLoading || !ministryHasMore} className="rounded-lg border border-slate-300 px-3 py-2 text-xs disabled:opacity-40">Next</button></div>
+            <p className="mt-3 text-[11px] text-slate-500">Every decision is audit-logged. No supplier rate, availability or partner entitlement is created by this review action.</p>
+          </section>
           <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Platform domain verification</h2><p className="mt-1 text-xs text-slate-500">The platform owner can bootstrap the root domain using a DNS TXT challenge. Partner domains must be verified separately.</p>{(payload.platformDomains || []).map((domain: any) => <div key={domain.id} className="mt-3 flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-medium">{domain.hostname}</p><p className="text-xs text-slate-500">{domain.verifiedAt ? 'Verified' : 'Ownership verification pending'}</p></div>{!domain.verifiedAt && <button onClick={() => void createDomainChallenge(domain.id)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium">Create TXT challenge</button>}</div>)}</section>
           <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Onboard a partner</h2><p className="mt-1 text-xs text-slate-500">Creates an isolated tenant, primary domain mapping, invited partner admin, WhatsApp contact and effective-dated profit-margin split. Domain and identity verification remain required before access.</p><ValidatedForm onSubmit={(event) => void createPartner(event)} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><label className="text-xs text-slate-600">Partner name<input name="displayName" required minLength={2} maxLength={120} placeholder="Island Travel Partners" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Partner slug<input name="slug" required pattern="[a-z0-9][a-z0-9-]{1,48}[a-z0-9]" placeholder="island-travel" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Primary domain<input name="hostname" required placeholder="agency.example.com" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Partner admin email<input name="adminEmail" type="email" required placeholder="admin@agency.com" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">WhatsApp number (E.164)<input name="whatsappE164" required pattern="\+[1-9][0-9]{7,14}" placeholder="+960…" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Contract reference<input name="contractReference" required minLength={8} placeholder="Signed agreement / reference" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Partner share %<input name="partnerSharePct" type="number" min="0" max="100" step="0.1" defaultValue="50" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Platform share % (max 60)<input name="platformSharePct" type="number" min="0" max="60" step="0.1" defaultValue="50" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><div className="flex items-end"><button type="submit" className="w-full rounded-lg bg-teal-900 px-4 py-2.5 text-sm font-semibold text-white">Create partner workspace</button></div></ValidatedForm></section>
           <section className="rounded-xl border border-slate-200 bg-white p-5">

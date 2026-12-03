@@ -281,23 +281,70 @@ async function fetchMinistryUrl(
   throw new Error('Ministry fetch retry loop ended unexpectedly.');
 }
 
-export async function syncMinistryCatalog(): Promise<{
+export interface MinistryCategoryFailure {
+  facilityType: string;
+  reasonCode: string;
+}
+
+export interface MinistryCatalogStagedRecord {
+  facility: MinistryFacility;
+  pageUrl: string;
+  csvUrl: string;
+}
+
+export type MinistryFetchUrl = (url: string, init?: RequestInit, timeoutMs?: number) => Promise<Response>;
+
+export interface MinistryCatalogCollectionOptions {
+  fetchUrl?: MinistryFetchUrl;
+  apiKey?: string | null;
+  requestDelayMs?: number;
+}
+
+export interface MinistryCatalogCollection {
+  records: MinistryCatalogStagedRecord[];
   fetched: number;
   staged: number;
   duplicateCount: number;
   categoryCounts: Record<string, number>;
   skippedCategories: string[];
+  failedCategories: MinistryCategoryFailure[];
+  partial: boolean;
   sourceUrl: string;
   sourceCsvUrls: string[];
   syncedAt: string;
-}> {
-  const apiKey = process.env.FIRECRAWL_API_KEY?.trim();
-  if (!isDatabaseConfigured()) throw new Error('PostgreSQL is not configured; refusing to discard scraped catalogue data.');
+}
+
+export type MinistryCatalogSyncResult = Omit<MinistryCatalogCollection, 'records'>;
+
+function ministryFailureReasonCode(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  const httpStatus = message.match(/HTTP\s+(\d{3})/i)?.[1];
+  if (httpStatus) return 'http_' + httpStatus;
+  if (/10 MB safety limit/i.test(message)) return 'size_limit';
+  if (/validated CSV export|no validated CSV/i.test(message)) return 'missing_csv_export';
+  if (/No rows parsed/i.test(message)) return 'empty_csv';
+  return 'fetch_failed';
+}
+
+/**
+ * Fetch and normalize the Ministry registry without touching the database.
+ * A failed non-resort category is reported and skipped; the resort source is
+ * mandatory. Failed categories are deliberately omitted from categoryCounts
+ * rather than represented as zero, so a partial sync cannot imply no inventory.
+ */
+export async function collectMinistryCatalog(
+  options: MinistryCatalogCollectionOptions = {},
+): Promise<MinistryCatalogCollection> {
+  const fetchUrl = options.fetchUrl ?? fetchMinistryUrl;
+  const apiKey = options.apiKey === undefined
+    ? process.env.FIRECRAWL_API_KEY?.trim() || null
+    : options.apiKey?.trim() || null;
+  const requestDelayMs = Math.max(0, options.requestDelayMs ?? 1000);
 
   let resortMarkdown: string | null = null;
   let resortHtml: string | null = null;
   if (apiKey) {
-    const response = await fetchMinistryUrl('https://api.firecrawl.dev/v2/scrape', {
+    const response = await fetchUrl('https://api.firecrawl.dev/v2/scrape', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
@@ -306,8 +353,7 @@ export async function syncMinistryCatalog(): Promise<{
         onlyMainContent: true,
         maxAge: 0,
       }),
-      signal: AbortSignal.timeout(90000),
-    });
+    }, 90000);
     if (!response.ok) throw new Error('Firecrawl scrape failed with HTTP ' + response.status + '.');
     const payload = (await response.json()) as { success?: boolean; data?: { markdown?: string } };
     if (!payload.success || !payload.data?.markdown) {
@@ -315,84 +361,94 @@ export async function syncMinistryCatalog(): Promise<{
     }
     resortMarkdown = payload.data.markdown;
   } else {
-    // Keep the scheduled importer operational without a separate Firecrawl API credential.
-    const pageResponse = await fetchMinistryUrl(MINISTRY_REGISTER_URL, {}, 45000);
+    const pageResponse = await fetchUrl(MINISTRY_REGISTER_URL, {}, 45000);
     if (!pageResponse.ok) throw new Error('Ministry resort directory failed with HTTP ' + pageResponse.status + '.');
     resortHtml = await pageResponse.text();
   }
 
-  const stagedRecords: Array<{ facility: MinistryFacility; pageUrl: string; csvUrl: string }> = [];
+  const stagedRecords: MinistryCatalogStagedRecord[] = [];
   const sourceCsvUrls: string[] = [];
   const skippedCategories: string[] = [];
+  const failedCategories: MinistryCategoryFailure[] = [];
   const categoryCounts: Record<string, number> = {};
 
   for (const category of MINISTRY_FACILITY_CATEGORIES) {
     let csvUrl: string | null = null;
     let pageHtml = '';
 
-    if (category.facilityType === 'resort') {
-      csvUrl = resortMarkdown
-        ? extractMinistryCsvUrl(resortMarkdown)
-        : extractMinistryCsvUrlFromHtml(resortHtml || '', category.pageUrl);
-    } else {
-      const pageResponse = await fetchMinistryUrl(category.pageUrl, {}, 45000);
-      if (!pageResponse.ok) {
-        throw new Error('Ministry ' + category.facilityType + ' directory failed with HTTP ' + pageResponse.status + '.');
+    try {
+      if (category.facilityType === 'resort') {
+        csvUrl = resortMarkdown
+          ? extractMinistryCsvUrl(resortMarkdown)
+          : extractMinistryCsvUrlFromHtml(resortHtml || '', category.pageUrl);
+      } else {
+        const pageResponse = await fetchUrl(category.pageUrl, {}, 45000);
+        if (!pageResponse.ok) {
+          throw new Error('Ministry ' + category.facilityType + ' directory failed with HTTP ' + pageResponse.status + '.');
+        }
+        pageHtml = await pageResponse.text();
+        csvUrl = extractMinistryCsvUrlFromHtml(pageHtml, category.pageUrl);
+        const hasDirectoryRows = (pageHtml.match(/<tr\b/gi) || []).length > 1;
+        if (!csvUrl && (/No records found/i.test(pageHtml) || !hasDirectoryRows)) {
+          skippedCategories.push(category.facilityType);
+          categoryCounts[category.facilityType] = 0;
+          continue;
+        }
+        if (!csvUrl) {
+          throw new Error('Ministry ' + category.facilityType + ' directory has records but no validated CSV export.');
+        }
       }
-      pageHtml = await pageResponse.text();
-      csvUrl = extractMinistryCsvUrlFromHtml(pageHtml, category.pageUrl);
-      const hasDirectoryRows = (pageHtml.match(/<tr\b/gi) || []).length > 1;
-      if (!csvUrl && (/No records found/i.test(pageHtml) || !hasDirectoryRows)) {
-        skippedCategories.push(category.facilityType);
-        categoryCounts[category.facilityType] = 0;
-        continue;
-      }
+
       if (!csvUrl) {
-        throw new Error('Ministry ' + category.facilityType + ' directory has records but no validated CSV export.');
+        throw new Error('Ministry ' + category.facilityType + ' directory did not expose a validated CSV export.');
       }
-    }
-
-    if (!csvUrl) {
-      throw new Error('Ministry ' + category.facilityType + ' directory did not expose a validated CSV export.');
-    }
-    const csvResponse = await fetchMinistryUrl(csvUrl, {}, 45000);
-    if (!csvResponse.ok) {
-      throw new Error('Ministry ' + category.facilityType + ' CSV export failed with HTTP ' + csvResponse.status + '.');
-    }
-    const csvContentLength = Number(csvResponse.headers.get('content-length') || 0);
-    if (csvContentLength > 10 * 1024 * 1024) {
-      throw new Error('Ministry ' + category.facilityType + ' CSV export exceeded the 10 MB safety limit.');
-    }
-    const csv = await csvResponse.text();
-    if (Buffer.byteLength(csv, 'utf8') > 10 * 1024 * 1024) {
-      throw new Error('Ministry ' + category.facilityType + ' CSV export exceeded the 10 MB safety limit.');
-    }
-
-    const facilities = parseMinistryCsv(csv, category.facilityType);
-    if (facilities.length === 0) {
-      const hasDirectoryRows = (pageHtml.match(/<tr\b/gi) || []).length > 1;
-      if (/No records found/i.test(pageHtml) || !hasDirectoryRows) {
-        skippedCategories.push(category.facilityType);
-        categoryCounts[category.facilityType] = 0;
-        continue;
+      const csvResponse = await fetchUrl(csvUrl, {}, 45000);
+      if (!csvResponse.ok) {
+        throw new Error('Ministry ' + category.facilityType + ' CSV export failed with HTTP ' + csvResponse.status + '.');
       }
-      throw new Error('No rows parsed from Ministry ' + category.facilityType + ' CSV; existing catalogue remains unchanged.');
-    }
+      const csvContentLength = Number(csvResponse.headers.get('content-length') || 0);
+      if (csvContentLength > 10 * 1024 * 1024) {
+        throw new Error('Ministry ' + category.facilityType + ' CSV export exceeded the 10 MB safety limit.');
+      }
+      const csv = await csvResponse.text();
+      if (Buffer.byteLength(csv, 'utf8') > 10 * 1024 * 1024) {
+        throw new Error('Ministry ' + category.facilityType + ' CSV export exceeded the 10 MB safety limit.');
+      }
 
-    categoryCounts[category.facilityType] = facilities.length;
-    sourceCsvUrls.push(csvUrl);
-    for (const facility of facilities) {
-      stagedRecords.push({ facility, pageUrl: category.pageUrl, csvUrl });
+      const facilities = parseMinistryCsv(csv, category.facilityType);
+      if (facilities.length === 0) {
+        const hasDirectoryRows = (pageHtml.match(/<tr\b/gi) || []).length > 1;
+        if (category.facilityType !== 'resort' &&
+            (/No records found/i.test(pageHtml) || !hasDirectoryRows)) {
+          skippedCategories.push(category.facilityType);
+          categoryCounts[category.facilityType] = 0;
+          continue;
+        }
+        throw new Error('No rows parsed from Ministry ' + category.facilityType + ' CSV; existing catalogue remains unchanged.');
+      }
+
+      categoryCounts[category.facilityType] = facilities.length;
+      sourceCsvUrls.push(csvUrl);
+      for (const facility of facilities) {
+        stagedRecords.push({ facility, pageUrl: category.pageUrl, csvUrl });
+      }
+      if (requestDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, requestDelayMs));
+      }
+    } catch (error) {
+      if (category.facilityType === 'resort') throw error;
+      failedCategories.push({
+        facilityType: category.facilityType,
+        reasonCode: ministryFailureReasonCode(error),
+      });
     }
-    // Be polite to the Ministry host; the CSV export endpoint rate-limits bursts.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 
   if (stagedRecords.length === 0) {
     throw new Error('No Ministry facility rows were parsed; existing catalogue remains unchanged.');
   }
 
-  const uniqueRecords = new Map<string, { facility: MinistryFacility; pageUrl: string; csvUrl: string }>();
+  const uniqueRecords = new Map<string, MinistryCatalogStagedRecord>();
   for (const item of stagedRecords) {
     const key = stableId(item.facility);
     const previous = uniqueRecords.get(key);
@@ -407,12 +463,37 @@ export async function syncMinistryCatalog(): Promise<{
     uniqueRecords.set(key, { ...item, facility: merged as unknown as MinistryFacility });
   }
 
-  for (const category of MINISTRY_FACILITY_CATEGORIES) categoryCounts[category.facilityType] = 0;
+  for (const category of MINISTRY_FACILITY_CATEGORIES) {
+    if (!failedCategories.some((failed) => failed.facilityType === category.facilityType)) {
+      categoryCounts[category.facilityType] = 0;
+    }
+  }
   for (const item of uniqueRecords.values()) {
     categoryCounts[item.facility.facilityType] = (categoryCounts[item.facility.facilityType] || 0) + 1;
   }
 
-  const syncedAt = new Date().toISOString();
+  const records = [...uniqueRecords.values()];
+  return {
+    records,
+    fetched: stagedRecords.length,
+    staged: records.length,
+    duplicateCount: stagedRecords.length - records.length,
+    categoryCounts,
+    skippedCategories,
+    failedCategories,
+    partial: failedCategories.length > 0,
+    sourceUrl: MINISTRY_REGISTER_URL,
+    sourceCsvUrls,
+    syncedAt: new Date().toISOString(),
+  };
+}
+
+export async function syncMinistryCatalog(
+  options: MinistryCatalogCollectionOptions = {},
+): Promise<MinistryCatalogSyncResult> {
+  if (!isDatabaseConfigured()) throw new Error('PostgreSQL is not configured; refusing to discard scraped catalogue data.');
+  const collection = await collectMinistryCatalog(options);
+  const syncedAt = collection.syncedAt;
   await withTransientDbRetry(async () => {
     await db.transaction(async (tx) => {
       await tx.execute(sql`
@@ -446,7 +527,7 @@ export async function syncMinistryCatalog(): Promise<{
           raw_record jsonb NOT NULL
         )
       `);
-      for (const item of uniqueRecords.values()) {
+      for (const item of collection.records) {
         const facility = item.facility;
         await tx.execute(sql`
           INSERT INTO ministry_catalog_staging
@@ -497,13 +578,15 @@ export async function syncMinistryCatalog(): Promise<{
   }, { label: 'Ministry catalogue staging sync' });
 
   return {
-    fetched: stagedRecords.length,
-    staged: uniqueRecords.size,
-    duplicateCount: stagedRecords.length - uniqueRecords.size,
-    categoryCounts,
-    skippedCategories,
-    sourceUrl: MINISTRY_REGISTER_URL,
-    sourceCsvUrls,
-    syncedAt,
+    fetched: collection.fetched,
+    staged: collection.staged,
+    duplicateCount: collection.duplicateCount,
+    categoryCounts: collection.categoryCounts,
+    skippedCategories: collection.skippedCategories,
+    failedCategories: collection.failedCategories,
+    partial: collection.partial,
+    sourceUrl: collection.sourceUrl,
+    sourceCsvUrls: collection.sourceCsvUrls,
+    syncedAt: collection.syncedAt,
   };
 }

@@ -8,6 +8,7 @@ import { getGeminiClient } from './src/server/geminiClient.ts';
 import { type AuthRequest, requireAnyRole, requireAuth } from './src/middleware/auth.ts';
 import { requireTenantAccess } from './src/middleware/tenantAccess.ts';
 import { registerTenantDashboardRoutes } from './src/server/tenantDashboardRoutes.ts';
+import { registerMinistryCatalogAdminRoute } from './src/server/ministryCatalogAdminRoute.ts';
 import { registerTimelinesAiWebhook } from './src/server/timelinesAiWebhook.ts';
 import { and, eq } from 'drizzle-orm';
 import { db, pool } from './src/db/index.ts';
@@ -275,6 +276,7 @@ async function startServer() {
 
   registerTenantDashboardRoutes(app);
   registerTimelinesAiWebhook(app);
+  registerMinistryCatalogAdminRoute(app);
 
   // Default-deny tenant boundary for every legacy API route. New partner
   // endpoints must be explicitly tenant-scoped and registered above this
