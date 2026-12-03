@@ -7,7 +7,8 @@ type DashboardPayload = Record<string, any>;
 
 export function PartnerPlatformModule({ getIdToken }: Props) {
   const [payload, setPayload] = useState<DashboardPayload | null>(null);
-  const [mode, setMode] = useState<'platform' | 'partner' | null>(null);
+  const [mode, setMode] = useState<'platform' | 'partner' | 'onboarding' | null>(null);
+  const [onboarding, setOnboarding] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -68,11 +69,25 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
         } finally { setMinistryLoading(false); }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load dashboard.');
+      const contextError = err instanceof Error ? err.message : 'Unable to load dashboard.';
       try {
         const invitation = await api('/api/tenant/invitations/status');
         setPendingInvite(invitation.pending ? invitation : null);
+        if (invitation.pending) {
+          setError(contextError);
+          return;
+        }
       } catch { setPendingInvite(null); }
+      try {
+        const registration = await api('/api/partners/onboarding');
+        setOnboarding(registration);
+        setMode('onboarding');
+        setPayload(null);
+        setPendingInvite(null);
+        setError('');
+      } catch {
+        setError(contextError);
+      }
     } finally {
       setLoading(false);
     }
@@ -215,6 +230,37 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
       setNotice('Partner invitation accepted. Your workspace access is now active.');
       await load();
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to accept invitation.'); }
+  };
+
+  const registerPartner = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+    setNotice('');
+    const form = event.currentTarget;
+    const body = Object.fromEntries(new FormData(form).entries());
+    try {
+      const result = await api('/api/partners/register', 'POST', body);
+      setOnboarding(result);
+      setMode('onboarding');
+      setNotice('Your partner workspace registration has been submitted. It remains pending until Atoll Desk completes its separate review.');
+      form.reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to register partner workspace.');
+    }
+  };
+
+  const updatePendingPartnerProfile = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+    setNotice('');
+    const body = Object.fromEntries(new FormData(event.currentTarget).entries());
+    try {
+      const result = await api('/api/partners/onboarding', 'PATCH', body);
+      setOnboarding(result);
+      setNotice('Your pending partner profile has been updated. Workspace activation remains a separate platform review.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update partner profile.');
+    }
   };
 
   const addInventory = async () => {
@@ -401,6 +447,41 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
   };
 
   if (loading) return <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-500">Loading secured partner workspace…</div>;
+  if (mode === 'onboarding' && onboarding) return <div className="mx-auto max-w-3xl space-y-5">
+    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Atoll Desk partner network</p>
+      <h1 className="mt-2 text-2xl font-semibold text-slate-950">Partner workspace registration</h1>
+      <p className="mt-3 text-sm leading-6 text-slate-600">Register your business and choose its workspace address. Your signed-in, verified email becomes the first partner administrator. Atoll Desk will review the workspace separately before activation.</p>
+      {notice && <p role="status" className="mt-4 rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900">{notice}</p>}
+      {error && <p role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}
+      {!onboarding.registered ? <ValidatedForm onSubmit={(event) => void registerPartner(event)} className="mt-6 grid gap-4 sm:grid-cols-2">
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">Business name<input name="displayName" required minLength={2} maxLength={120} placeholder="Island Travel Partners" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /></label>
+        <label className="text-sm font-medium text-slate-700">Preferred workspace slug<input name="slug" required minLength={3} maxLength={50} pattern="[a-z0-9][a-z0-9-]{1,48}[a-z0-9]" placeholder="island-travel" autoCapitalize="none" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><span className="mt-1 block text-xs font-normal text-slate-500">Lowercase letters, numbers and hyphens only. Atoll Desk generates the hostname.</span></label>
+        <label className="text-sm font-medium text-slate-700">WhatsApp business number<input name="whatsappE164" required pattern="\+[1-9][0-9]{7,14}" placeholder="+9607000000" inputMode="tel" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><span className="mt-1 block text-xs font-normal text-slate-500">Include the international country code.</span></label>
+        <div className="sm:col-span-2"><button type="submit" className="rounded-lg bg-teal-900 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-800">Register partner workspace</button></div>
+      </ValidatedForm> : <div className="mt-6 space-y-5">
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-800">Workspace status</p>
+          <p className="mt-1 text-lg font-semibold text-amber-950">{onboarding.tenant?.status === 'pending_setup' ? 'Pending setup and platform review' : onboarding.tenant?.status || 'Registration received'}</p>
+          <p className="mt-2 text-sm text-amber-900">{onboarding.tenant?.status === 'pending_setup' ? 'Your registration is saved. Operational access is not active until the platform completes domain, commercial and inventory checks.' : onboarding.tenant?.status === 'active' ? 'Your workspace has been activated. Use its approved hostname to continue to partner operations.' : 'This workspace is not currently active. Contact the Atoll Desk platform administrator for the next step.'}</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 p-4">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Requested workspace address</p>
+          <p className="mt-1 break-all font-mono text-sm font-semibold text-slate-900">{onboarding.workspace?.hostname || 'Awaiting hostname reservation'}</p>
+        </div>
+        {onboarding.tenant?.status === 'active' && onboarding.workspace?.verifiedAt && onboarding.workspace?.hostname && <a href={`https://${onboarding.workspace.hostname}/app`} className="inline-flex rounded-lg bg-teal-900 px-4 py-2.5 text-sm font-semibold text-white">Open partner workspace</a>}
+        {onboarding.tenant?.status === 'pending_setup' && <><div><h2 className="text-sm font-semibold text-slate-900">Remaining setup steps</h2><div className="mt-2 grid gap-2 sm:grid-cols-2">{(onboarding.nextSteps || []).map((step: any) => <div key={step.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm"><span className="capitalize text-slate-700">{String(step.id).replace(/-/g, ' ')}</span><span className="text-xs font-medium text-amber-700">{step.status === 'complete' ? 'Complete' : step.status === 'available_after_activation' ? 'After activation' : 'Pending review'}</span></div>)}</div></div>
+        <ValidatedForm onSubmit={(event) => void updatePendingPartnerProfile(event)} className="grid gap-4 border-t border-slate-200 pt-5 sm:grid-cols-2">
+          <h2 className="text-sm font-semibold text-slate-900 sm:col-span-2">Update business profile</h2>
+          <label className="text-sm font-medium text-slate-700">Business name<input name="displayName" required minLength={2} maxLength={120} defaultValue={onboarding.tenant?.displayName || ''} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /></label>
+          <label className="text-sm font-medium text-slate-700">WhatsApp business number<input name="whatsappE164" required pattern="\+[1-9][0-9]{7,14}" defaultValue={onboarding.contact?.whatsappE164 || ''} inputMode="tel" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /></label>
+          <div className="sm:col-span-2"><button type="submit" className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-800">Save profile changes</button></div>
+        </ValidatedForm></>}
+      </div>}
+      <p className="mt-6 border-t border-slate-200 pt-4 text-xs leading-5 text-slate-500">Registration does not activate your workspace, sign a contract, approve a commission split, grant resort inventory, connect WhatsApp or advertising accounts, create live rates, or activate DNS. These steps require separate verification and platform approval.</p>
+    </section>
+  </div>;
+
   if (error && !payload) return <div className="rounded-xl border border-amber-200 bg-amber-50 p-6"><h2 className="font-semibold text-amber-950">Workspace access unavailable</h2><p className="mt-2 text-sm text-amber-900">{error}</p>{pendingInvite && <div className="mt-4 rounded-lg border border-amber-300 bg-white p-4"><p className="text-sm font-semibold">You have a pending {pendingInvite.role} invitation</p><p className="mt-1 text-xs text-slate-600">Accept this invitation to activate access for your verified email on {pendingInvite.workspace}.</p><button className="mt-3 rounded-lg bg-teal-900 px-4 py-2 text-sm font-semibold text-white" onClick={() => void acceptInvitation()}>Accept partner invitation</button></div>}<button className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white" onClick={() => void load()}>Retry</button></div>;
   if (!payload) return null;
 
@@ -460,7 +541,7 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
             <p className="mt-3 text-[11px] text-slate-500">Every decision is audit-logged. No supplier rate, availability or partner entitlement is created by this review action.</p>
           </section>
           <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Platform domain verification</h2><p className="mt-1 text-xs text-slate-500">The platform owner can bootstrap the root domain using a DNS TXT challenge. Partner domains must be verified separately.</p>{(payload.platformDomains || []).map((domain: any) => <div key={domain.id} className="mt-3 flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-medium">{domain.hostname}</p><p className="text-xs text-slate-500">{domain.verifiedAt ? 'Verified' : 'Ownership verification pending'}</p></div>{!domain.verifiedAt && <button onClick={() => void createDomainChallenge(domain.id)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium">Create TXT challenge</button>}</div>)}</section>
-          <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Onboard a partner</h2><p className="mt-1 text-xs text-slate-500">Creates an isolated tenant, primary domain mapping, invited partner admin, WhatsApp contact and effective-dated profit-margin split. Domain and identity verification remain required before access.</p><ValidatedForm onSubmit={(event) => void createPartner(event)} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><label className="text-xs text-slate-600">Partner name<input name="displayName" required minLength={2} maxLength={120} placeholder="Island Travel Partners" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Partner slug<input name="slug" required pattern="[a-z0-9][a-z0-9-]{1,48}[a-z0-9]" placeholder="island-travel" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Primary domain<input name="hostname" required placeholder="agency.example.com" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Partner admin email<input name="adminEmail" type="email" required placeholder="admin@agency.com" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">WhatsApp number (E.164)<input name="whatsappE164" required pattern="\+[1-9][0-9]{7,14}" placeholder="+960…" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Contract reference<input name="contractReference" required minLength={8} placeholder="Signed agreement / reference" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Partner share %<input name="partnerSharePct" type="number" min="0" max="100" step="0.1" defaultValue="50" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Platform share % (max 60)<input name="platformSharePct" type="number" min="0" max="60" step="0.1" defaultValue="50" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><div className="flex items-end"><button type="submit" className="w-full rounded-lg bg-teal-900 px-4 py-2.5 text-sm font-semibold text-white">Create partner workspace</button></div></ValidatedForm></section>
+          <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Manual exception: partner provisioning</h2><p className="mt-1 text-xs text-slate-500">New partners should register themselves using the public partner registration flow. This legacy platform-led path is reserved for recovery and approved migrations; it creates an active tenant and commercial terms, so use it only when the underlying agreement and access evidence have already been verified.</p><ValidatedForm onSubmit={(event) => void createPartner(event)} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><label className="text-xs text-slate-600">Partner name<input name="displayName" required minLength={2} maxLength={120} placeholder="Island Travel Partners" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Partner slug<input name="slug" required pattern="[a-z0-9][a-z0-9-]{1,48}[a-z0-9]" placeholder="island-travel" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Primary domain<input name="hostname" required placeholder="agency.example.com" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Partner admin email<input name="adminEmail" type="email" required placeholder="admin@agency.com" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">WhatsApp number (E.164)<input name="whatsappE164" required pattern="\+[1-9][0-9]{7,14}" placeholder="+960…" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Contract reference<input name="contractReference" required minLength={8} placeholder="Signed agreement / reference" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Partner share %<input name="partnerSharePct" type="number" min="0" max="100" step="0.1" defaultValue="50" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><label className="text-xs text-slate-600">Platform share % (max 60)<input name="platformSharePct" type="number" min="0" max="60" step="0.1" defaultValue="50" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label><div className="flex items-end"><button type="submit" className="w-full rounded-lg bg-teal-900 px-4 py-2.5 text-sm font-semibold text-white">Create partner workspace</button></div></ValidatedForm></section>
           <section className="rounded-xl border border-slate-200 bg-white p-5">
             <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Partner portfolio</h2><p className="mt-1 text-xs text-slate-500">Unverified or unavailable performance is never estimated from seed data.</p></div><span className="text-xs text-slate-500">Owner visibility · all partners</span></div>
             <div className="mt-4 space-y-3">

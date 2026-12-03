@@ -74,7 +74,7 @@ export async function requireTenantAccess(req: AuthRequest, res: Response, next:
       domains: [{
         hostname,
         tenantId: domain.tenantId,
-        tenantStatus: domain.tenantStatus as 'active' | 'suspended' | 'pending',
+        tenantStatus: domain.tenantStatus as 'active' | 'suspended' | 'pending' | 'pending_setup',
         tenantType: domain.tenantType as 'platform' | 'partner',
         domainVerified: domain.domainVerifiedAt !== null,
       }],

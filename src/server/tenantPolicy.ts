@@ -4,7 +4,7 @@ export type TenantRole = 'platform_superuser' | 'partner_admin' | 'sales' | 'res
 export interface TenantDomainRecord {
   hostname: string;
   tenantId: string;
-  tenantStatus: 'active' | 'suspended' | 'pending';
+  tenantStatus: 'active' | 'suspended' | 'pending' | 'pending_setup';
   tenantType: TenantType;
   domainVerified: boolean;
 }

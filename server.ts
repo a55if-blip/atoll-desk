@@ -8,6 +8,7 @@ import { getGeminiClient } from './src/server/geminiClient.ts';
 import { type AuthRequest, requireAnyRole, requireAuth } from './src/middleware/auth.ts';
 import { requireTenantAccess } from './src/middleware/tenantAccess.ts';
 import { registerTenantDashboardRoutes } from './src/server/tenantDashboardRoutes.ts';
+import { registerPartnerRegistrationRoutes } from './src/server/partnerRegistrationRoutes.ts';
 import { registerMinistryCatalogAdminRoute } from './src/server/ministryCatalogAdminRoute.ts';
 import { registerTimelinesAiWebhook } from './src/server/timelinesAiWebhook.ts';
 import { and, eq } from 'drizzle-orm';
@@ -83,7 +84,7 @@ import { isPhoneCountryConsistent, normalizeEmailForMatch, normalizePhoneForMatc
 import { syncMinistryCatalog } from './src/server/ministryCatalogSync.ts';
 import { buildReadinessChecks } from './src/server/readiness.ts';
 import { seedStagingTenantFixtures } from './src/server/stagingFixtures.ts';
-import { runProductionRecoveryExportOnStart } from './src/server/recoveryExport.ts';
+import { runProductionRecoveryExportOnStart, runProductionRecoveryRestoreVerification } from './src/server/recoveryExport.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -209,6 +210,26 @@ function formatGeminiError(error: any): { status: number; message: string } {
 }
 
 async function startServer() {
+  if (process.env.CLOUD_RUN_JOB === 'atoll-desk-recovery-restore-verify') {
+    if (process.env.ATOLL_RECOVERY_RESTORE_VERIFY !== 'true') {
+      throw new Error('Recovery restore job requires its explicit execution flag.');
+    }
+    await runProductionRecoveryRestoreVerification();
+    await pool.end();
+    return;
+  }
+
+  // The dedicated Cloud Run Job runs the one-shot exporter and exits; it never
+  // initializes HTTP routes or serves customer traffic.
+  if (process.env.CLOUD_RUN_JOB === 'atoll-desk-recovery-export') {
+    if (process.env.ATOLL_RECOVERY_EXPORT_ON_START !== 'true') {
+      throw new Error('Recovery job requires its explicit execution flag.');
+    }
+    await runProductionRecoveryExportOnStart();
+    await pool.end();
+    return;
+  }
+
   if (isPersistenceRequired() && !isDatabaseConfigured()) {
     throw new Error('Production requires an explicit PostgreSQL target. Set DATABASE_URL or Cloud SQL connection settings; refusing to start with an implicit local fallback.');
   }
@@ -281,6 +302,7 @@ async function startServer() {
   });
 
   registerTenantDashboardRoutes(app);
+  registerPartnerRegistrationRoutes(app);
   registerTimelinesAiWebhook(app);
   registerMinistryCatalogAdminRoute(app);
 

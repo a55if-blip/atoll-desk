@@ -134,3 +134,15 @@ test('production localhost API bypass is opt-in and never accepts arbitrary .loc
   assert.equal(isLocalhostApiBypassAllowed('evil.localhost', 'production', 'true'), false);
   assert.equal(isLocalhostApiBypassAllowed('partner.example', 'development', 'true'), false);
 });
+
+
+test('pending_setup partner tenants remain inaccessible even with a verified hostname and admin membership', () => {
+  const result = resolveTenantAccess({
+    host: 'new-partner.atolldesk.xyz',
+    email: 'owner@new-partner.mv',
+    emailVerified: true,
+    domains: [{ hostname: 'new-partner.atolldesk.xyz', tenantId: 'tenant-new', tenantStatus: 'pending_setup', tenantType: 'partner', domainVerified: false }],
+    memberships: [{ tenantId: 'tenant-new', email: 'owner@new-partner.mv', role: 'partner_admin', status: 'active' }],
+  });
+  assert.deepEqual(result, { allowed: false, reason: 'tenant_inactive' });
+});
