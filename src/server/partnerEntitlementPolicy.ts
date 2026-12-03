@@ -1,4 +1,4 @@
-import { ACTIVE_TAX_RULE_VERSION, RATE_TTL_DAYS, daysBetween, getTodayIsoDate } from '../engine/atollEngine.ts';
+import { ACTIVE_TAX_RULE_VERSION, RATE_TTL_DAYS, daysBetween, getTodayIsoDate, isStayWindowCoveredByRate } from '../engine/atollEngine.ts';
 
 export interface EvidenceBackedRateCandidate {
   status: string;
@@ -35,10 +35,13 @@ export function isCurrentEvidenceBackedSupplierRate(
     const agreement = evidence.supplierAgreement as Record<string, any>;
     const checkIn = typeof evidence.availabilityEvidence?.checkIn === 'string' ? evidence.availabilityEvidence.checkIn : '';
     const nights = Number(evidence.availabilityEvidence?.nights);
-    const lastNight = checkIn && Number.isInteger(nights) && nights > 0
-      ? new Date(new Date(checkIn + 'T00:00:00.000Z').getTime() + (nights - 1) * 86_400_000).toISOString().slice(0, 10)
-      : '';
-    return Boolean(checkIn && checkIn >= today && lastNight && checkIn >= rate.validFrom && lastNight <= rate.validTo) &&
+    return isStayWindowCoveredByRate({
+      validFrom: rate.validFrom,
+      validTo: rate.validTo,
+      checkIn,
+      nights,
+      today,
+    }) &&
       evidence.supplierAgreementReference === rate.supplierAgreementReference &&
       agreement?.reference === rate.supplierAgreementReference && agreement.validFrom <= rate.validFrom && agreement.validTo >= rate.validTo &&
       agreement.validFrom <= today && agreement.validTo >= today &&

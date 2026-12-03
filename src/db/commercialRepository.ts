@@ -26,6 +26,7 @@ import {
   evaluateAvailabilityWindow,
   evaluateRateTriplet,
   getTodayIsoDate,
+  isStayWindowCoveredByRate,
 } from '../engine/atollEngine.ts';
 import { hashContactSha256, sha256Hex } from '../utils/hash.ts';
 import type {
@@ -1065,11 +1066,19 @@ function validateEnquiryCommercialGates(params: {
       r.roomCategoryId === enq.roomCategoryId &&
       r.status === 'VERIFIED' &&
       r.rateUsd !== null &&
-      daysBetween(r.collectedAt, today) <= RATE_TTL_DAYS
+      daysBetween(r.collectedAt, today) >= 0 &&
+      daysBetween(r.collectedAt, today) <= RATE_TTL_DAYS &&
+      isStayWindowCoveredByRate({
+        validFrom: r.validFrom,
+        validTo: r.validTo,
+        checkIn: enq.checkIn,
+        nights: enq.nights,
+        today,
+      })
   );
   if (!verifiedRate || !verifiedRate.rateUsd) {
     throw new Error(
-      'BLOCKED_UNVERIFIED_RATE: No fresh (<=14d) verified rate triplet for selected villa.'
+      'BLOCKED_UNVERIFIED_RATE: No fresh (<=14d) verified rate triplet covers the requested stay dates.'
     );
   }
 

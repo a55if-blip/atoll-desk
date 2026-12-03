@@ -4,9 +4,18 @@ export type FirebaseEnvironment = Record<string, string | undefined>;
 
 const DEPLOYMENT_PLACEHOLDER = 'SET_IN_DEPLOYMENT_ENV';
 
+function isUnresolvedDeploymentValue(value: string | undefined): boolean {
+  const candidate = value?.trim();
+  if (!candidate) return false;
+  return candidate === DEPLOYMENT_PLACEHOLDER ||
+    /^(?:placeholder|changeme|todo|dummy|example|your(?:[-_].*)?)$/i.test(candidate) ||
+    /\$\{[^}]+\}/.test(candidate) ||
+    /^<[^>]+>$/.test(candidate);
+}
+
 export function resolveFirebaseProjectId(env: FirebaseEnvironment): string {
   const projectId = env.FIREBASE_PROJECT_ID?.trim();
-  if (!projectId || projectId === DEPLOYMENT_PLACEHOLDER) {
+  if (!projectId || isUnresolvedDeploymentValue(projectId)) {
     throw new Error('FIREBASE_PROJECT_ID must be set to the verified Firebase project ID.');
   }
   return projectId;
@@ -14,7 +23,7 @@ export function resolveFirebaseProjectId(env: FirebaseEnvironment): string {
 
 export function resolveFirebaseAudience(env: FirebaseEnvironment): string {
   const audience = env.FIREBASE_AUDIENCE?.trim() || resolveFirebaseProjectId(env);
-  if (!audience || audience === DEPLOYMENT_PLACEHOLDER) {
+  if (!audience || isUnresolvedDeploymentValue(audience)) {
     throw new Error('FIREBASE_AUDIENCE must be a valid Firebase token audience.');
   }
   return audience;
@@ -24,6 +33,11 @@ export function resolveFirebaseClientConfig(
   baseConfig: FirebaseOptions,
   env: FirebaseEnvironment,
 ): FirebaseOptions {
+  for (const [name, rawValue] of Object.entries(env)) {
+    if (name.startsWith('VITE_FIREBASE_') && isUnresolvedDeploymentValue(rawValue)) {
+      throw new Error(`${name} contains an unresolved deployment placeholder.`);
+    }
+  }
   const storageBucket = env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || baseConfig.storageBucket;
   const measurementId = env.VITE_FIREBASE_MEASUREMENT_ID?.trim() || baseConfig.measurementId;
   const config: FirebaseOptions = {
@@ -46,7 +60,7 @@ export function resolveFirebaseClientConfig(
   ];
   const missing = required.filter((key) => {
     const value = config[key];
-    return typeof value !== 'string' || !value.trim() || value === DEPLOYMENT_PLACEHOLDER;
+    return typeof value !== 'string' || !value.trim() || isUnresolvedDeploymentValue(value);
   });
 
   if (missing.length) {

@@ -1,3 +1,5 @@
+import { centsToUsd, sumCents, toCents } from '../utils/money.ts';
+
 export interface BankFeedJournalMatchInput {
   feed: { amountUsd: number; direction: string; status: string; matchedJournalId?: string | null };
   treasuryAccount: { ledgerAccountCode?: string | null; ledgerAccountType?: string | null };
@@ -16,9 +18,9 @@ export interface BankFeedJournalMatchResult {
 /** Validate a statement line against a balanced journal and its mapped bank ledger account. */
 export function validateBankFeedJournalMatch(input: BankFeedJournalMatchInput): BankFeedJournalMatchResult {
   const { feed, treasuryAccount, journal, journalLines } = input;
-  const amount = Number(feed.amountUsd);
+  const amountCents = toCents(Number(feed.amountUsd));
   if (feed.status !== 'Unmatched' || feed.matchedJournalId) return { valid: false, error: 'BANK_LINE_ALREADY_RECONCILED' };
-  if (!Number.isFinite(amount) || amount <= 0 || !['Inflow', 'Outflow'].includes(feed.direction)) {
+  if (amountCents === null || amountCents <= 0 || !['Inflow', 'Outflow'].includes(feed.direction)) {
     return { valid: false, error: 'BANK_LINE_AMOUNT_OR_DIRECTION_INVALID' };
   }
   if (!treasuryAccount.ledgerAccountCode || treasuryAccount.ledgerAccountType !== 'Asset') {
@@ -27,30 +29,41 @@ export function validateBankFeedJournalMatch(input: BankFeedJournalMatchInput): 
   if (journal.isReversal || journal.reversedByEntryId) return { valid: false, error: 'JOURNAL_REVERSED' };
   if (journalLines.length < 2) return { valid: false, error: 'JOURNAL_LINES_MISSING' };
 
-  let debits = 0;
-  let credits = 0;
+  let debitCents = 0;
+  let creditCents = 0;
   for (const line of journalLines) {
-    const debit = Number(line.debitUsd);
-    const credit = Number(line.creditUsd);
-    if (!Number.isFinite(debit) || !Number.isFinite(credit) || debit < 0 || credit < 0 || (debit > 0 && credit > 0)) {
+    const debit = toCents(Number(line.debitUsd));
+    const credit = toCents(Number(line.creditUsd));
+    if (debit === null || credit === null || debit < 0 || credit < 0 ||
+        (debit > 0 && credit > 0) || (debit === 0 && credit === 0)) {
       return { valid: false, error: 'JOURNAL_LINE_INVALID' };
     }
-    debits += debit;
-    credits += credit;
+    debitCents = sumCents(debitCents, debit);
+    creditCents = sumCents(creditCents, credit);
   }
-  if (Math.abs(debits - credits) > 0.005) return { valid: false, error: 'JOURNAL_NOT_BALANCED' };
+  if (debitCents !== creditCents) return { valid: false, error: 'JOURNAL_NOT_BALANCED' };
 
   const cashLines = journalLines.filter((line) => line.accountCode === treasuryAccount.ledgerAccountCode);
-  const cashDebits = cashLines.reduce((sum, line) => sum + Number(line.debitUsd), 0);
-  const cashCredits = cashLines.reduce((sum, line) => sum + Number(line.creditUsd), 0);
-  const journalCashAmountUsd = feed.direction === 'Inflow' ? cashDebits : cashCredits;
-  const oppositeSide = feed.direction === 'Inflow' ? cashCredits : cashDebits;
-  if (journalCashAmountUsd <= 0 || oppositeSide > 0.005) return { valid: false, error: 'BANK_LINE_DIRECTION_DOES_NOT_MATCH_JOURNAL' };
+  const cashDebitsCents = cashLines.reduce((sum, line) => sumCents(sum, toCents(Number(line.debitUsd))!), 0);
+  const cashCreditsCents = cashLines.reduce((sum, line) => sumCents(sum, toCents(Number(line.creditUsd))!), 0);
+  const journalCashAmountCents = feed.direction === 'Inflow' ? cashDebitsCents : cashCreditsCents;
+  const oppositeSideCents = feed.direction === 'Inflow' ? cashCreditsCents : cashDebitsCents;
+  if (journalCashAmountCents <= 0 || oppositeSideCents !== 0) {
+    return { valid: false, error: 'BANK_LINE_DIRECTION_DOES_NOT_MATCH_JOURNAL' };
+  }
 
-  const previouslyMatched = Number(input.previouslyMatchedAmountUsd || 0);
-  if (!Number.isFinite(previouslyMatched) || previouslyMatched < 0) return { valid: false, error: 'PREVIOUS_BANK_MATCH_TOTAL_INVALID' };
-  const matchedAmountAfterUsd = Math.round((previouslyMatched + amount) * 100) / 100;
-  if (matchedAmountAfterUsd > journalCashAmountUsd + 0.005) return { valid: false, error: 'BANK_MATCH_EXCEEDS_JOURNAL_AMOUNT' };
+  const previouslyMatchedCents = toCents(Number(input.previouslyMatchedAmountUsd || 0));
+  if (previouslyMatchedCents === null || previouslyMatchedCents < 0) {
+    return { valid: false, error: 'PREVIOUS_BANK_MATCH_TOTAL_INVALID' };
+  }
+  const matchedAmountAfterCents = sumCents(previouslyMatchedCents, amountCents);
+  if (matchedAmountAfterCents > journalCashAmountCents) {
+    return { valid: false, error: 'BANK_MATCH_EXCEEDS_JOURNAL_AMOUNT' };
+  }
 
-  return { valid: true, journalCashAmountUsd, matchedAmountAfterUsd };
+  return {
+    valid: true,
+    journalCashAmountUsd: centsToUsd(journalCashAmountCents),
+    matchedAmountAfterUsd: centsToUsd(matchedAmountAfterCents),
+  };
 }

@@ -264,6 +264,11 @@ test("WhatsApp audit actors use verified identity rather than hardcoded staff la
     serverSrc.indexOf("app.get('/api/properties/media'"),
   );
   assert.ok(whatsappSource.includes("verifiedActor(req)"));
+  const actorStart = serverSrc.indexOf('function verifiedActor');
+  const actorEnd = serverSrc.indexOf('\n}', actorStart) + 2;
+  const actorHelper = serverSrc.slice(actorStart, actorEnd);
+  assert.match(actorHelper, /req\.user\?\.uid/);
+  assert.doesNotMatch(actorHelper, /req\.dbUser/);
   assert.ok(!/req\.dbUser\?\.displayName\s*\|\|\s*req\.dbUser\?\.email\s*\|\|\s*'[^']+'/.test(whatsappSource));
   assert.ok(!whatsappSource.includes("Mohamed Asif ("));
   assert.ok(!whatsappSource.includes("JEV-WA-02 ("));
@@ -334,4 +339,13 @@ test("real Firebase identity isolation verifier checks staging acceptance and pr
   assert.ok(verifier.includes("productionApi.status !== 401"));
   assert.ok(verifier.includes("productionCandidate.hostname.includes('staging')"));
   assert.ok(verifier.includes("tokenOrSecretLogged: false"));
+});
+
+
+test('WhatsApp playbook is served only from private storage to authorized operators', () => {
+  assert.match(serverSrc, /api\/sales\/playbook', requireAuth, requireAnyRole\('admin', 'sales', 'reservations'\), blockPartnerLegacyWorkspace/);
+  assert.match(serverSrc, /privateDataPath\('whatsapp_sales_playbook_7ff22e74\.json'\)/);
+  assert.match(serverSrc, /ATOLL_PRIVATE_DATA_DIR/);
+  assert.match(serverSrc, /Cache-Control', 'private, no-store, max-age=0'/);
+  assert.doesNotMatch(serverSrc, /app\.get\(['"]\/assets\/aistudio\/whatsapp_sales_playbook/);
 });

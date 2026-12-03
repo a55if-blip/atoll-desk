@@ -1,4 +1,5 @@
 import { getMaldivesTodayIsoDate } from '../utils/businessDate';
+import { applyRateCents, centsToUsd, multiplyCents, roundUsd, sumCents, toCents } from '../utils/money';
 import {
   AcceptanceTestResult,
   AvailabilityRecord,
@@ -56,6 +57,31 @@ export function daysBetween(isoDateA: string, isoDateB: string): number {
   const b = new Date(`${isoDateB}T00:00:00Z`).getTime();
   if (Number.isNaN(a) || Number.isNaN(b)) return 9999;
   return Math.floor((b - a) / (1000 * 60 * 60 * 24));
+}
+
+function parseIsoCalendarDate(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const time = Date.parse(`${value}T00:00:00.000Z`);
+  if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== value) return null;
+  return time;
+}
+
+/** Evidence freshness and stay-window validity are separate acceptance clocks. */
+export function isStayWindowCoveredByRate(params: {
+  validFrom: string;
+  validTo: string;
+  checkIn: string;
+  nights: number;
+  today: string;
+}): boolean {
+  const validFrom = parseIsoCalendarDate(params.validFrom);
+  const validTo = parseIsoCalendarDate(params.validTo);
+  const checkIn = parseIsoCalendarDate(params.checkIn);
+  const today = parseIsoCalendarDate(params.today);
+  if (validFrom === null || validTo === null || checkIn === null || today === null ||
+      !Number.isInteger(params.nights) || params.nights < 1 || validTo < validFrom) return false;
+  const lastNight = checkIn + (params.nights - 1) * 86_400_000;
+  return checkIn >= today && checkIn >= validFrom && lastNight <= validTo;
 }
 
 export function evaluateRateTriplet(
@@ -280,46 +306,66 @@ export function calculateMaldivesStayQuote(params: {
     tgstRate = 0.17,
   } = params;
 
-  // Infants under 2 years at check-in are exempt from Green Tax and meal supplements
-  const greenTaxEligiblePax = Math.max(0, adults + children);
-  const mealPax = Math.max(0, adults + children);
-  const baseRoomSubtotalUsd = round2(nightlyBaseUsd * nights);
-  const mealPlanSubtotalUsd = round2(mealSupplementPerPaxNightUsd * mealPax * nights);
-  const taxableCore = baseRoomSubtotalUsd + mealPlanSubtotalUsd;
+  if (!Number.isInteger(nights) || nights < 1 || !Number.isInteger(adults) || adults < 0 ||
+      !Number.isInteger(children) || children < 0) {
+    throw new RangeError('A valid stay requires positive whole nights and non-negative whole guest counts.');
+  }
 
-  const serviceChargeUsd = round2(taxableCore * serviceChargeRate);
-  const tgstUsd = round2((taxableCore + serviceChargeUsd) * tgstRate);
+  // Money stays in integer cents through the complete tax, transfer and commission calculation.
+  const nightlyBaseCents = toCents(nightlyBaseUsd);
+  const mealSupplementCents = toCents(mealSupplementPerPaxNightUsd);
+  if (nightlyBaseCents === null || mealSupplementCents === null || nightlyBaseCents < 0 || mealSupplementCents < 0) {
+    throw new RangeError('Nightly rate and meal supplement must be valid non-negative USD-cent amounts.');
+  }
+  const greenTaxEligiblePax = adults + children;
+  const mealPax = adults + children;
+  const baseRoomSubtotalCents = multiplyCents(nightlyBaseCents, nights);
+  const mealPlanSubtotalCents = multiplyCents(mealSupplementCents, mealPax * nights);
+  const taxableCoreCents = sumCents(baseRoomSubtotalCents, mealPlanSubtotalCents);
+
+  const serviceChargeCents = applyRateCents(taxableCoreCents, serviceChargeRate);
+  const tgstCents = applyRateCents(sumCents(taxableCoreCents, serviceChargeCents), tgstRate);
   const greenTaxRule = calculateMiraGreenTaxPerNightUsd({
     establishmentType: property.kind,
     registeredRooms,
     islandStatus,
     fallbackRateUsd: property.greenTaxPerPaxNightUsd,
   });
-  const greenTaxUsd = round2(greenTaxRule.rateUsd * greenTaxEligiblePax * nights);
-  const transfersUsd = round2(
-    adults * property.transferReturnAdultUsd + children * property.transferReturnChildUsd
+  const greenTaxRateCents = toCents(greenTaxRule.rateUsd);
+  const adultTransferCents = toCents(property.transferReturnAdultUsd);
+  const childTransferCents = toCents(property.transferReturnChildUsd);
+  if (greenTaxRateCents === null || adultTransferCents === null || childTransferCents === null ||
+      greenTaxRateCents < 0 || adultTransferCents < 0 || childTransferCents < 0) {
+    throw new RangeError('Green tax and transfer rates must be valid non-negative USD-cent amounts.');
+  }
+  const greenTaxCents = multiplyCents(greenTaxRateCents, greenTaxEligiblePax * nights);
+  const transfersCents = sumCents(
+    multiplyCents(adultTransferCents, adults),
+    multiplyCents(childTransferCents, children),
   );
-
-  const guestTotalUsd = round2(
-    taxableCore + serviceChargeUsd + tgstUsd + greenTaxUsd + transfersUsd
+  const guestTotalCents = sumCents(
+    taxableCoreCents,
+    serviceChargeCents,
+    tgstCents,
+    greenTaxCents,
+    transfersCents,
   );
-  const agencyCommissionUsd = round2(
-    baseRoomSubtotalUsd * (property.defaultCommissionPct / 100)
-  );
-  const supplierNetUsd = round2(guestTotalUsd - agencyCommissionUsd);
+  const commissionRate = property.defaultCommissionPct / 100;
+  const agencyCommissionCents = applyRateCents(baseRoomSubtotalCents, commissionRate);
+  const supplierNetCents = guestTotalCents - agencyCommissionCents;
 
   void infants;
 
   return {
-    baseRoomSubtotalUsd,
-    mealPlanSubtotalUsd,
-    serviceChargeUsd,
-    tgstUsd,
-    greenTaxUsd,
-    transfersUsd,
-    supplierNetUsd,
-    agencyCommissionUsd,
-    guestTotalUsd,
+    baseRoomSubtotalUsd: centsToUsd(baseRoomSubtotalCents),
+    mealPlanSubtotalUsd: centsToUsd(mealPlanSubtotalCents),
+    serviceChargeUsd: centsToUsd(serviceChargeCents),
+    tgstUsd: centsToUsd(tgstCents),
+    greenTaxUsd: centsToUsd(greenTaxCents),
+    transfersUsd: centsToUsd(transfersCents),
+    supplierNetUsd: centsToUsd(supplierNetCents),
+    agencyCommissionUsd: centsToUsd(agencyCommissionCents),
+    guestTotalUsd: centsToUsd(guestTotalCents),
     taxRuleVersion: ACTIVE_TAX_RULE_VERSION,
   };
 }
@@ -481,10 +527,37 @@ export function validateJournalLines(lines: JournalLine[]): {
     };
   }
 
-  const totalDebits = round2(lines.reduce((sum, l) => sum + (Number(l.debitUsd) || 0), 0));
-  const totalCredits = round2(lines.reduce((sum, l) => sum + (Number(l.creditUsd) || 0), 0));
+  let debitCents = 0;
+  let creditCents = 0;
+  for (const line of lines) {
+    const debit = toCents(Number(line.debitUsd ?? 0));
+    const credit = toCents(Number(line.creditUsd ?? 0));
+    if (debit === null || credit === null || debit < 0 || credit < 0 || (debit === 0 && credit === 0)) {
+      return {
+        valid: false,
+        totalDebits: centsToUsd(debitCents),
+        totalCredits: centsToUsd(creditCents),
+        error: 'Journal line amounts must be finite, non-negative USD cents with a non-zero side.',
+      };
+    }
+    if (debit > 0 && credit > 0) {
+      return {
+        valid: false,
+        totalDebits: centsToUsd(debitCents),
+        totalCredits: centsToUsd(creditCents),
+        error: 'A journal line cannot contain both a debit and a credit.',
+      };
+    }
+    debitCents += debit;
+    creditCents += credit;
+    if (!Number.isSafeInteger(debitCents) || !Number.isSafeInteger(creditCents)) {
+      return { valid: false, totalDebits: 0, totalCredits: 0, error: 'Journal totals exceed the supported USD range.' };
+    }
+  }
+  const totalDebits = centsToUsd(debitCents);
+  const totalCredits = centsToUsd(creditCents);
 
-  if (totalDebits <= 0 || totalCredits <= 0) {
+  if (debitCents <= 0 || creditCents <= 0) {
     return {
       valid: false,
       totalDebits,
@@ -493,7 +566,7 @@ export function validateJournalLines(lines: JournalLine[]): {
     };
   }
 
-  if (Math.abs(totalDebits - totalCredits) > 0.005) {
+  if (debitCents !== creditCents) {
     return {
       valid: false,
       totalDebits,
@@ -530,19 +603,21 @@ export function buildReversalJournal(
 }
 
 export function computeAccountBalances(entries: JournalEntry[]): Record<string, number> {
-  const balances: Record<string, number> = {};
+  const balanceCents: Record<string, number> = {};
   for (const entry of entries) {
     for (const line of entry.lines) {
-      balances[line.accountCode] = round2(
-        (balances[line.accountCode] || 0) + line.debitUsd - line.creditUsd
-      );
+      const debit = toCents(line.debitUsd);
+      const credit = toCents(line.creditUsd);
+      if (debit === null || credit === null) throw new RangeError('Ledger balances require exact USD-cent amounts.');
+      balanceCents[line.accountCode] = (balanceCents[line.accountCode] || 0) + debit - credit;
+      if (!Number.isSafeInteger(balanceCents[line.accountCode])) throw new RangeError('Ledger balance exceeds the supported USD range.');
     }
   }
-  return balances;
+  return Object.fromEntries(Object.entries(balanceCents).map(([code, cents]) => [code, centsToUsd(cents)]));
 }
 
 export function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+  return roundUsd(n);
 }
 
 export function formatUsd(amount: number): string {
@@ -710,9 +785,21 @@ export function runAutomatedAcceptanceSuite(params: {
 
   // 15. No agent can bypass human financial authorization
   const t15 =
-    bots.length === 49 &&
+    bots.length > 0 &&
+    treasuryAccounts.length > 0 &&
     bots.every((b) => b.canAuthorizeFunds === false) &&
     treasuryAccounts.every((t) => t.humanSignoffRequired === true);
+
+  // 16. Fresh evidence cannot make an already-started stay bookable.
+  const yesterday = new Date(Date.parse(`${getMaldivesTodayIsoDate()}T00:00:00.000Z`) - 86_400_000)
+    .toISOString().slice(0, 10);
+  const t16 = !isStayWindowCoveredByRate({
+    validFrom: '2026-01-01',
+    validTo: '2027-12-31',
+    checkIn: yesterday,
+    nights: 2,
+    today: getMaldivesTodayIsoDate(),
+  });
 
   return [
     {
@@ -805,7 +892,13 @@ export function runAutomatedAcceptanceSuite(params: {
       id: 15,
       statement: 'No agent can bypass human financial authorization.',
       passed: t15,
-      evidence: `All ${bots.length} JEV Nano Bots enforce canAuthorizeFunds = false; treasury sign-off mandatory.`,
+      evidence: `${bots.length} configured agent(s) cannot authorize funds; all ${treasuryAccounts.length} treasury account(s) require human sign-off.`,
+    },
+    {
+      id: 16,
+      statement: 'Fresh rate evidence cannot authorize a stay window that has already started.',
+      passed: t16,
+      evidence: 'Stay validity is checked independently of the 14-day evidence freshness clock.',
     },
   ];
 }
@@ -828,23 +921,31 @@ export function calculateCompetitiveMarginFloorQuote(params: {
     applyNinePctBenchmark,
   } = params;
 
-  const ninePercentTargetUsd = round2(lowestComparableUsd * 0.91);
-  const floorPriceUsd = round2(supplierCostUsd + minimumMarginUsd);
-  const candidatePrice = applyNinePctBenchmark
-    ? ninePercentTargetUsd
-    : lowestComparableUsd;
-  const floorTriggered = candidatePrice < floorPriceUsd;
-  const finalQuoteUsd = round2(Math.max(candidatePrice, floorPriceUsd));
-  const effectiveMarginUsd = round2(finalQuoteUsd - supplierCostUsd);
-  const effectiveMarginPct =
-    finalQuoteUsd > 0 ? round2((effectiveMarginUsd / finalQuoteUsd) * 100) : 0;
+  const lowestComparableCents = toCents(lowestComparableUsd);
+  const supplierCostCents = toCents(supplierCostUsd);
+  const minimumMarginCents = toCents(minimumMarginUsd);
+  if (lowestComparableCents === null || supplierCostCents === null || minimumMarginCents === null ||
+      lowestComparableCents < 0 || supplierCostCents < 0 || minimumMarginCents < 0) {
+    throw new RangeError('Competitive pricing inputs must be valid non-negative USD-cent amounts.');
+  }
+  const ninePercentTargetCents = applyRateCents(lowestComparableCents, 0.91);
+  const floorPriceCents = sumCents(supplierCostCents, minimumMarginCents);
+  const candidatePriceCents = applyNinePctBenchmark ? ninePercentTargetCents : lowestComparableCents;
+  const floorTriggered = candidatePriceCents < floorPriceCents;
+  const finalQuoteCents = Math.max(candidatePriceCents, floorPriceCents);
+  const effectiveMarginCents = finalQuoteCents - supplierCostCents;
+  const finalQuoteUsd = centsToUsd(finalQuoteCents);
+  const effectiveMarginUsd = centsToUsd(effectiveMarginCents);
+  const effectiveMarginPct = finalQuoteCents > 0
+    ? round2((effectiveMarginCents / finalQuoteCents) * 100)
+    : 0;
 
   return {
-    lowestComparableUsd: round2(lowestComparableUsd),
-    ninePercentTargetUsd,
-    supplierCostUsd: round2(supplierCostUsd),
-    minimumMarginUsd: round2(minimumMarginUsd),
-    floorPriceUsd,
+    lowestComparableUsd: centsToUsd(lowestComparableCents),
+    ninePercentTargetUsd: centsToUsd(ninePercentTargetCents),
+    supplierCostUsd: centsToUsd(supplierCostCents),
+    minimumMarginUsd: centsToUsd(minimumMarginCents),
+    floorPriceUsd: centsToUsd(floorPriceCents),
     finalQuoteUsd,
     effectiveMarginUsd,
     effectiveMarginPct,
@@ -853,6 +954,7 @@ export function calculateCompetitiveMarginFloorQuote(params: {
   };
 }
 
+/** Candidate resort microsite URL only; never use this host as a partner tenant identity. */
 export function slugifyResortSubdomain(resortName: string): string {
   const slug = resortName
     .toLowerCase()

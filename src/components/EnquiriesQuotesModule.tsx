@@ -25,6 +25,8 @@ import {
   calculateMaldivesStayQuote,
   evaluateAvailabilityWindow,
   formatUsd,
+  getTodayIsoDate,
+  isStayWindowCoveredByRate,
   scoreWhatsAppLead,
 } from '../engine/atollEngine';
 
@@ -144,7 +146,7 @@ export function EnquiriesQuotesModule({
       (r) =>
         r.propertyId === enq.propertyId &&
         r.roomCategoryId === enq.roomCategoryId &&
-        r.status === 'VERIFIED'
+        r.status === 'VERIFIED' && isStayWindowCoveredByRate({ validFrom: r.validFrom, validTo: r.validTo, checkIn: enq.checkIn, nights: enq.nights, today: getTodayIsoDate() })
     );
     const availCheck = evaluateAvailabilityWindow(
       availability,
@@ -203,7 +205,7 @@ export function EnquiriesQuotesModule({
     const room = prop.rooms.find((r) => r.id === roomId);
     if (!room) return;
     const verifiedRate = rates.find(
-      (r) => r.propertyId === propId && r.roomCategoryId === roomId && r.status === 'VERIFIED'
+      (r) => r.propertyId === propId && r.roomCategoryId === roomId && r.status === 'VERIFIED' && isStayWindowCoveredByRate({ validFrom: r.validFrom, validTo: r.validTo, checkIn, nights, today: getTodayIsoDate() })
     );
     const avail = evaluateAvailabilityWindow(availability, propId, roomId, checkIn, nights);
 

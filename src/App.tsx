@@ -56,6 +56,8 @@ import {
   formatUsd,
   generateResortKeywordGroups,
   runAutomatedAcceptanceSuite,
+  getTodayIsoDate,
+  isStayWindowCoveredByRate,
   slugifyResortSubdomain,
   validateJournalLines,
 } from './engine/atollEngine';
@@ -600,7 +602,14 @@ export default function App() {
               return [] as InterceptedLead[];
             })
         : Promise.resolve([] as InterceptedLead[]),
-      loadExtractedPlaybook(),
+      user
+        ? getIdToken()
+            .then((token) => token ? loadExtractedPlaybook(token) : ({ direct_chats_scanned: 0, messages_scanned: 0, top_greetings: [], top_followups: [], top_closings: [] } as ExtractedPlaybookJson))
+            .catch((error) => {
+              console.warn('Protected WhatsApp playbook is not available for this account:', error);
+              return { direct_chats_scanned: 0, messages_scanned: 0, top_greetings: [], top_followups: [], top_closings: [] } as ExtractedPlaybookJson;
+            })
+        : Promise.resolve({ direct_chats_scanned: 0, messages_scanned: 0, top_greetings: [], top_followups: [], top_closings: [] } as ExtractedPlaybookJson),
     ])
       .then(([catalog, leads, playbookJson]) => {
         if (!active) return;
@@ -854,7 +863,8 @@ export default function App() {
       (r) =>
         r.propertyId === enq.propertyId &&
         r.roomCategoryId === enq.roomCategoryId &&
-        r.status === 'VERIFIED'
+        r.status === 'VERIFIED' &&
+        isStayWindowCoveredByRate({ validFrom: r.validFrom, validTo: r.validTo, checkIn: enq.checkIn, nights: enq.nights, today: getTodayIsoDate() })
     );
     if (!prop || !room || !verifiedRate || !verifiedRate.rateUsd) return;
 
@@ -1237,7 +1247,8 @@ export default function App() {
       (r) =>
         r.propertyId === targetProp.id &&
         r.roomCategoryId === room.id &&
-        r.status === 'VERIFIED'
+        r.status === 'VERIFIED' &&
+        isStayWindowCoveredByRate({ validFrom: r.validFrom, validTo: r.validTo, checkIn, nights, today: getTodayIsoDate() })
     );
     const avail = evaluateAvailabilityWindow(
       availability,

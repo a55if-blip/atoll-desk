@@ -66,3 +66,21 @@ test("Firebase web config uses Vite deployment variables instead of repository p
     /VITE_FIREBASE_/,
   );
 });
+
+
+test('Firebase startup configuration rejects common unresolved deployment placeholders', () => {
+  for (const value of ['placeholder', 'YOUR_FIREBASE_PROJECT_ID', '${FIREBASE_PROJECT_ID}', '<project-id>']) {
+    assert.throws(() => configModule.resolveFirebaseProjectId({ FIREBASE_PROJECT_ID: value }), /FIREBASE_PROJECT_ID/);
+  }
+  assert.throws(() => configModule.resolveFirebaseAudience({
+    FIREBASE_PROJECT_ID: 'atoll-prod',
+    FIREBASE_AUDIENCE: '${FIREBASE_AUDIENCE}',
+  }), /FIREBASE_AUDIENCE/);
+  assert.throws(() => configModule.resolveFirebaseClientConfig(baseConfig, {
+    VITE_FIREBASE_API_KEY: 'placeholder',
+    VITE_FIREBASE_AUTH_DOMAIN: 'atoll-prod.firebaseapp.com',
+    VITE_FIREBASE_PROJECT_ID: 'atoll-prod',
+    VITE_FIREBASE_APP_ID: 'web-app-id',
+    VITE_FIREBASE_MESSAGING_SENDER_ID: '123456789',
+  }), /VITE_FIREBASE_API_KEY/);
+});

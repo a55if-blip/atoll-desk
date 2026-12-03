@@ -17,11 +17,17 @@ import { isConfiguredPlatformHostname, isLocalhostApiBypassAllowed, isMissingTen
 import { findTenantDomainByHostname } from './src/db/tenantRepository.ts';
 
 // Audit identity must be stable and verified; display names are mutable metadata.
+function privateDataPath(filename: string): string {
+  const configuredDirectory = process.env.ATOLL_PRIVATE_DATA_DIR?.trim();
+  const privateDirectory = configuredDirectory || path.join(__dirname, 'private-data');
+  return path.join(privateDirectory, filename);
+}
+
 function verifiedActor(req: AuthRequest): string {
-  const uid = String(req.user?.uid || '');
+  const uid = String(req.user?.uid || '').trim();
+  if (!uid) throw new Error('A verified Firebase UID is required for audit attribution.');
   const email = String(req.user?.email || '').trim().toLowerCase();
-  if (uid) return email ? `${uid} (${email})` : uid;
-  return String(req.dbUser?.email || 'Authenticated Finance Operator');
+  return email ? `${uid} (${email})` : uid;
 }
 import {
   clearChatSession,
@@ -353,7 +359,7 @@ async function startServer() {
 
   app.get('/api/leads/interception-report', requireAuth, requireAnyRole('admin', 'sales', 'reservations'), blockPartnerLegacyWorkspace, (_req, res) => {
     try {
-      const reportPath = path.join(__dirname, 'private-data', 'lead_interception_report_0546ca1d.json');
+      const reportPath = privateDataPath('lead_interception_report_0546ca1d.json');
       if (!fs.existsSync(reportPath)) {
         res.setHeader('Cache-Control', 'private, no-store, max-age=0');
         return res.json([]);
@@ -368,6 +374,31 @@ async function startServer() {
       res.status(503).json({ error: 'Lead report is temporarily unavailable.' });
     }
   });
+
+  app.get('/api/sales/playbook', requireAuth, requireAnyRole('admin', 'sales', 'reservations'), blockPartnerLegacyWorkspace, (_req, res) => {
+    try {
+      const playbookPath = privateDataPath('whatsapp_sales_playbook_7ff22e74.json');
+      const empty = { direct_chats_scanned: 0, messages_scanned: 0, top_greetings: [], top_followups: [], top_closings: [] };
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      if (!fs.existsSync(playbookPath)) return res.json(empty);
+      const raw = JSON.parse(fs.readFileSync(playbookPath, 'utf8')) as Record<string, unknown>;
+      const strings = (value: unknown) => Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === 'string').slice(0, 20).map((item) => item.slice(0, 240))
+        : [];
+      return res.json({
+        direct_chats_scanned: Number.isSafeInteger(raw.direct_chats_scanned) ? raw.direct_chats_scanned : 0,
+        messages_scanned: Number.isSafeInteger(raw.messages_scanned) ? raw.messages_scanned : 0,
+        top_greetings: strings(raw.top_greetings),
+        top_followups: strings(raw.top_followups),
+        top_closings: strings(raw.top_closings),
+      });
+    } catch (error) {
+      console.error('Unable to load protected WhatsApp playbook:', error instanceof Error ? error.name : 'unknown error');
+      return res.status(503).json({ error: 'WhatsApp sales playbook is temporarily unavailable.' });
+    }
+  });
+
 
   // ============================================================================
   // Cloud SQL Persistent Accounting, AR/AP, Refunds, Treasury & Audit API

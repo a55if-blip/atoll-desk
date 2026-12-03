@@ -15,6 +15,7 @@ const protectedGet = [
   "/api/whatsapp/web/chats",
   "/api/whatsapp/web/chats/%E100%40lid/messages",
   "/api/leads/interception-report",
+  "/api/sales/playbook",
   "/api/chat/history",
 ];
 const protectedPost = [
