@@ -129,7 +129,7 @@ The production dump has been restored and the repository migration SQL has been 
 
 ## Live gate evidence checked 2026-12-03
 
-- PR #3 (partner-go-live-resolution) is open, non-draft and mergeable at 3bac367; CI passed. PR #4 (property-promotion-resolution) is open as a draft at ae5dcd3, mergeable; CI is running for that latest commit. The repository has no collaborator other than the PR author, so an independent GitHub reviewer is not available yet. Neither PR has been merged.
+- PR #3 (partner-go-live-resolution) is open, non-draft and mergeable at 3bac367; CI passed. PR #4 (property-promotion-resolution) is open, ready for review and mergeable at d41c7e9; CI passed for that commit. The repository has no collaborator other than the PR author, so an independent GitHub reviewer is not available yet. Neither PR has been merged.
 - The production Cloud SQL instance ai-studio-3ca8daf3 is STOPPED, Developer edition, with automated backups disabled. No production migration or database write was performed.
 - The 2026-12-02 logical dump checksum matched its manifest. It restored successfully into isolated PostgreSQL 18. The baseline repair, explicit baseline journal marker, all 17 subsequent migrations, and the PostgreSQL promotion/rate integration test then passed against that restored copy. The rehearsed database had 39 public tables, both platform/partner tenants and the 50/50 commission terms. This validates the logical restore-and-migration procedure, not managed PITR or a fresh production recovery point.
 - The real platform and partner admin Firebase identities remain unverified; the production identity acceptance cannot be completed until each owner verifies their account and signs in. Staging-only fixtures are not production identity acceptance.
