@@ -251,3 +251,16 @@ test('partner registration persistence is atomic and pending profile updates req
   assert.match(service, /eq\(tenants\.status, 'pending_setup'\)/);
   assert.match(service, /partner\.registration_profile_updated/);
 });
+
+
+test('platform partner portfolio includes pending self-registered tenants for human review', () => {
+  const routeSource = readFileSync(new URL('../src/server/tenantDashboardRoutes.ts', import.meta.url), 'utf8');
+  const dashboardStart = routeSource.indexOf("app.get('/api/platform/dashboard'");
+  const dashboardEnd = routeSource.indexOf("app.get('/api/partner/dashboard'", dashboardStart);
+  assert.ok(dashboardStart >= 0 && dashboardEnd > dashboardStart);
+  const dashboardRoute = routeSource.slice(dashboardStart, dashboardEnd);
+  assert.match(dashboardRoute, /status: tenants\.status/);
+  assert.match(dashboardRoute, /where\(eq\(tenants\.tenantType, 'partner'\)\)/);
+  assert.doesNotMatch(dashboardRoute, /eq\(tenants\.status, 'active'\)/);
+  assert.match(readFileSync(new URL('../src/components/PartnerPlatformModule.tsx', import.meta.url), 'utf8'), /partner\.status/);
+});
