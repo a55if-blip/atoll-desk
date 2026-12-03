@@ -10,6 +10,10 @@ const tenantDashboardSrc = readFileSync(
   new URL("../src/server/tenantDashboardRoutes.ts", import.meta.url),
   "utf8",
 );
+const ministryCatalogAdminSrc = readFileSync(
+  new URL("../src/server/ministryCatalogAdminRoute.ts", import.meta.url),
+  "utf8",
+);
 
 interface Route {
   line: number;
@@ -105,6 +109,17 @@ test("partner invitation status and acceptance require verified Firebase identit
   }
   assert.match(tenantDashboardSrc, /email_verified !== true/);
   assert.match(tenantDashboardSrc, /domain.domainVerifiedAt/);
+});
+
+test("Ministry catalogue staging is mounted before default-deny and requires platform tenant authorization", () => {
+  const mountLine = serverSrc.indexOf("registerMinistryCatalogAdminRoute(app);");
+  const defaultDenyComment = serverSrc.indexOf("// Default-deny tenant boundary");
+  const defaultDenyLine = serverSrc.indexOf("app.use('/api',", defaultDenyComment);
+  assert.ok(mountLine >= 0, "Ministry catalogue admin route is not mounted");
+  assert.ok(defaultDenyComment > mountLine && defaultDenyLine > defaultDenyComment, "Ministry catalogue route must be mounted before the default-deny tenant boundary");
+  assert.match(ministryCatalogAdminSrc, /app\.post\('\/api\/platform\/catalog\/ministry-sync', auth, tenantAccess/);
+  assert.match(ministryCatalogAdminSrc, /req\.tenant\?\.type !== 'platform'/);
+  assert.match(ministryCatalogAdminSrc, /req\.tenant\.role !== 'platform_superuser'/);
 });
 
 test("optionalAuth is not used anywhere in the API", () => {

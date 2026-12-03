@@ -6,6 +6,7 @@ import {
   MINISTRY_FACILITY_CATEGORIES,
   extractMinistryCsvUrl,
   extractMinistryCsvUrlFromHtml,
+  collectMinistryCatalog,
   parseMinistryCsv,
   parseMinistryFacilities,
 } from '../src/server/ministryCatalogSync.ts';
@@ -187,4 +188,49 @@ test('Ministry CSV parser repairs malformed doubled quotes without shifting the 
   assert.equal(facility.contactPhone, '9119938');
   assert.equal(facility.contactEmail, 'noovilusuites@gmail.com');
   assert.equal(facility.operator, '"Hassan Mazin"');
+});
+
+
+test('Ministry catalogue collection stages successful categories and reports a failed category', async () => {
+  const requestedUrls: string[] = [];
+  const resortCsv = [
+    '#,Name,Atoll,Island,Rooms,Beds,Operator,State',
+    '1,Test Resort,Kaafu,Thulusdhoo,20,40,Test Operator,Operating',
+  ].join('\r\n');
+  const fetchUrl = async (url: string): Promise<Response> => {
+    requestedUrls.push(url);
+    if (url === MINISTRY_REGISTER_URL) {
+      return new Response('<a href="/en/registered/facilities/resorts.csv">CSV</a>', { status: 200 });
+    }
+    if (url.endsWith('/resorts.csv')) return new Response(resortCsv, { status: 200 });
+    if (url.endsWith('/filter-t2')) return new Response('No records found', { status: 200 });
+    if (url.endsWith('/filter-t3')) {
+      return new Response('<table><tr><td>Guesthouse</td></tr><tr><td>Directory row</td></tr></table><a href="/en/registered/facilities/guesthouses.csv">CSV</a>', { status: 200 });
+    }
+    if (url.endsWith('/guesthouses.csv')) return new Response('temporary source failure', { status: 500 });
+    if (/filter-t[4567]$/.test(url)) return new Response('No records found', { status: 200 });
+    throw new Error('Unexpected Ministry URL: ' + url);
+  };
+
+  const result = await collectMinistryCatalog({ fetchUrl, apiKey: null, requestDelayMs: 0 });
+
+  assert.equal(result.records.length, 1);
+  assert.equal(result.records[0].facility.name, 'Test Resort');
+  assert.equal(result.records[0].facility.facilityType, 'resort');
+  assert.equal(result.partial, true);
+  assert.deepEqual(result.failedCategories, [{ facilityType: 'guesthouse', reasonCode: 'http_500' }]);
+  assert.equal(result.categoryCounts.resort, 1);
+  assert.equal('guesthouse' in result.categoryCounts, false);
+  assert.ok(result.skippedCategories.includes('hotel'));
+  assert.equal(result.sourceCsvUrls.length, 1);
+  assert.equal(result.sourceCsvUrls[0].endsWith('/resorts.csv'), true);
+  assert.ok(requestedUrls.some((url) => url.endsWith('/guesthouses.csv')));
+});
+
+test('Ministry resort source failure remains fatal so an empty resort catalogue is never marked successful', async () => {
+  const fetchUrl = async (): Promise<Response> => new Response('temporary source failure', { status: 500 });
+  await assert.rejects(
+    () => collectMinistryCatalog({ fetchUrl, apiKey: null, requestDelayMs: 0 }),
+    /Ministry resort directory failed with HTTP 500/,
+  );
 });
