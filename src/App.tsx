@@ -229,6 +229,8 @@ export default function App() {
   const [partnerWorkspace, setPartnerWorkspace] = useState(false);
   const [platformAdmin, setPlatformAdmin] = useState(false);
   const [workspaceAccessError, setWorkspaceAccessError] = useState<string | null>(null);
+  const [partnerOnboardingOnly, setPartnerOnboardingOnly] = useState(false);
+  const [workspaceCheckPending, setWorkspaceCheckPending] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
 
@@ -240,12 +242,21 @@ export default function App() {
       setPartnerWorkspace(false);
       setPlatformAdmin(false);
       setWorkspaceAccessError(null);
+      setPartnerOnboardingOnly(false);
+      setWorkspaceCheckPending(false);
       return;
     }
+    setWorkspaceCheckPending(true);
     void (async () => {
       try {
         const token = await getIdToken();
-        if (!token) return;
+        if (!token) {
+          setPartnerWorkspace(false);
+          setPlatformAdmin(false);
+          setPartnerOnboardingOnly(false);
+          setWorkspaceAccessError('Your sign-in session could not be verified. Please sign in again.');
+          return;
+        }
         const response = await fetch('/api/tenant/context', {
           headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
         });
@@ -256,6 +267,7 @@ export default function App() {
           // Treat that as the legacy platform host, not a failed tenant login.
           setPartnerWorkspace(false);
           setPlatformAdmin(false);
+          setPartnerOnboardingOnly(false);
           setWorkspaceAccessError(null);
           return;
         }
@@ -263,23 +275,41 @@ export default function App() {
           const data = await response.json();
           setPartnerWorkspace(data.tenant?.type === 'partner');
           setPlatformAdmin(data.tenant?.type === 'platform' && data.tenant?.role === 'platform_superuser');
+          setPartnerOnboardingOnly(false);
           setWorkspaceAccessError(null);
           if (data.tenant?.type === 'partner') setActiveModule('partner_platform');
-        } else if (response.status !== 404) {
-          const data = await response.json().catch(() => ({}));
-          setWorkspaceAccessError(data.error || 'This workspace is not authorized or its domain has not been verified.');
-          setPartnerWorkspace(false);
-          setPlatformAdmin(false);
         } else {
-          setPartnerWorkspace(false);
-          setPlatformAdmin(false);
-          setWorkspaceAccessError(null);
+          const data = await response.json().catch(() => ({}));
+          const onboardingResponse = await fetch('/api/partners/onboarding', {
+            headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+          });
+          if (cancelled) return;
+          if (onboardingResponse.ok) {
+            setPartnerWorkspace(false);
+            setPlatformAdmin(false);
+            setPartnerOnboardingOnly(true);
+            setActiveModule('partner_platform');
+            setWorkspaceAccessError(null);
+          } else if (response.status !== 404) {
+            setPartnerOnboardingOnly(false);
+            setWorkspaceAccessError(data.error || 'This workspace is not authorized or its domain has not been verified.');
+            setPartnerWorkspace(false);
+            setPlatformAdmin(false);
+          } else {
+            setPartnerWorkspace(false);
+            setPlatformAdmin(false);
+            setPartnerOnboardingOnly(false);
+            setWorkspaceAccessError(null);
+          }
         }
       } catch {
         if (!cancelled) {
           setPlatformAdmin(false);
+          setPartnerOnboardingOnly(false);
           setWorkspaceAccessError('Unable to verify this workspace. Please retry when the connection is available.');
         }
+      } finally {
+        if (!cancelled) setWorkspaceCheckPending(false);
       }
     })();
     return () => { cancelled = true; };
@@ -1555,10 +1585,28 @@ export default function App() {
           <button type="button" onClick={async () => { if (!loginEmail.trim()) { setLoginNotice('Enter your email address first, then choose Forgot password.'); return; } try { await sendPasswordReset(loginEmail); setLoginNotice('If an account exists for this email, a password reset link will be sent.'); } catch (error) { setLoginNotice(error instanceof Error ? error.message : 'Unable to send reset email.'); } }} className="mt-3 w-full text-center text-sm text-teal-300 underline underline-offset-4 hover:text-teal-200">Forgot password?</button>
           <div className="my-5 flex items-center gap-3 text-xs text-slate-500"><span className="h-px flex-1 bg-white/10"/><span>OR</span><span className="h-px flex-1 bg-white/10"/></div>
           <button type="button" onClick={signInWithGoogle} className="w-full rounded-lg border border-white/15 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100">Continue with Google</button>
-          <p className="mt-4 text-center text-xs text-slate-500">Access is limited to accounts authorized for this workspace. Partner and platform sign-in use the same secure login.</p>
+          <p className="mt-4 text-center text-xs text-slate-500">Sign in with a verified email to access an existing workspace or register a partner business. New partner registrations remain pending until platform review.</p>
         </section>
       </div>
     );
+  }
+
+  if (workspaceCheckPending) {
+    return <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center"><p className="text-sm text-slate-300">Verifying workspace access…</p></div>;
+  }
+
+  if (partnerOnboardingOnly) {
+    return <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-5 sm:px-8">
+        <span className="font-semibold tracking-tight">Atoll Desk <span className="font-normal text-slate-500">/ Partner registration</span></span>
+        <button type="button" onClick={signOutUser} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700">Sign out</button>
+      </header>
+      <main className="mx-auto w-full max-w-4xl p-5 sm:p-8">
+        <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">Loading partner registration…</div>}>
+          <PartnerPlatformModule getIdToken={getIdToken} />
+        </Suspense>
+      </main>
+    </div>;
   }
 
   if (workspaceAccessError) {

@@ -122,6 +122,7 @@ export function PublicLandingPage() {
               <div className="mt-10 flex flex-col gap-3 sm:flex-row">
                 <a href="#platform" className="inline-flex items-center justify-center gap-2 rounded-full bg-teal-300 px-6 py-3.5 text-sm font-semibold text-[#08242b] transition hover:bg-teal-200">Explore the platform <ArrowRight size={17}/></a>
                 <button onClick={goToWorkspace} className="inline-flex items-center justify-center gap-2 rounded-full border border-white/20 px-6 py-3.5 text-sm font-semibold text-white transition hover:border-white/50 hover:bg-white/5">Team workspace <ArrowUpRight size={16}/></button>
+                <a href="/app?module=partner_platform" className="inline-flex items-center justify-center gap-2 rounded-full border border-teal-200/30 px-6 py-3.5 text-sm font-semibold text-teal-100 transition hover:border-teal-200/70 hover:bg-teal-200/5">Register as a partner <ArrowUpRight size={16}/></a>
               </div>
               <div className="mt-14 flex flex-wrap items-center gap-x-7 gap-y-3 border-t border-white/10 pt-6 text-xs text-slate-400">
                 <span className="inline-flex items-center gap-2"><Check size={14} className="text-teal-300"/> Human-supervised service</span>
