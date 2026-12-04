@@ -15,6 +15,7 @@ import {
   FileText,
   Network,
   ShieldCheck,
+  ChartNoAxesCombined,
 } from 'lucide-react';
 import { ModuleId } from '../types/atoll';
 
@@ -44,6 +45,7 @@ const NAV_ITEMS: {
   { id: 'partner_platform', label: 'Partners & Platform', section: 'Control Plane', icon: Network },
   { id: 'readiness', label: 'Release Readiness', section: 'Control Plane', icon: ShieldCheck },
   { id: 'resorts', label: 'Resorts & Rates', section: 'Commercial Core', icon: Building2 },
+  { id: 'market_intelligence', label: 'Market Intelligence', section: 'Commercial Core', icon: ChartNoAxesCombined },
   { id: 'media_studio', label: 'Property Gallery & Studio', section: 'Commercial Core', icon: Images },
   { id: 'spatial_atlas', label: 'Atoll Map & 3D Villa', section: 'Commercial Core', icon: Compass },
   { id: 'availability', label: 'Availability & Stop-Sale', section: 'Commercial Core', icon: CalendarCheck2 },
@@ -87,7 +89,7 @@ export function Sidebar({
 
         <nav className="p-4 space-y-6" aria-label="Primary modules">
           {sections.filter((section) => !partnerOnly || section === 'Control Plane').map((section) => {
-            const items = NAV_ITEMS.filter((i) => i.section === section && (!partnerOnly || i.id === 'partner_platform') && (i.id !== 'readiness' || platformAdmin) && (i.id !== 'partner_platform' || partnerOnly || platformAdmin));
+            const items = NAV_ITEMS.filter((i) => i.section === section && (!partnerOnly || i.id === 'partner_platform') && (i.id !== 'readiness' || platformAdmin) && (i.id !== 'market_intelligence' || platformAdmin) && (i.id !== 'partner_platform' || partnerOnly || platformAdmin));
             return (
               <div key={section}>
                 <p className="px-3 mb-2 text-xs font-medium text-slate-400">

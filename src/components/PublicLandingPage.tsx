@@ -37,6 +37,7 @@ const workspaceGroups = [
     description: 'Property knowledge, guest requests, availability and acquisition.',
     modules: [
       ['Resorts & rates', 'resorts'],
+      ['Market Intelligence', 'market_intelligence'],
       ['Property gallery & studio', 'media_studio'],
       ['Atoll map & 3D villa', 'spatial_atlas'],
       ['Availability & stop-sale', 'availability'],

@@ -86,6 +86,7 @@ const AccountingModule = lazy(() => import('./components/AccountingModule').then
 const TreasuryAnalyticsModule = lazy(() => import('./components/TreasuryAnalyticsModule').then((module) => ({ default: module.TreasuryAnalyticsModule })));
 const PartnerPlatformModule = lazy(() => import('./components/PartnerPlatformModule').then((module) => ({ default: module.PartnerPlatformModule })));
 const ReleaseReadinessModule = lazy(() => import('./components/ReleaseReadinessModule').then((module) => ({ default: module.ReleaseReadinessModule })));
+const MarketIntelligenceModule = lazy(() => import('./components/MarketIntelligenceModule').then((module) => ({ default: module.MarketIntelligenceModule })));
 
 const MODULE_TITLES: Record<ModuleId, string> = {
   overview: 'Overview & Rollout',
@@ -102,6 +103,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   treasury: 'Treasury, Wallets & Analytics',
   partner_platform: 'Partner & Platform Dashboards',
   readiness: 'Release Readiness',
+  market_intelligence: 'Market Intelligence · Ministry Property Intelligence',
 };
 
 function nowStamp(): string {
@@ -1922,6 +1924,7 @@ export default function App() {
           {activeModule === 'partner_platform' && <PartnerPlatformModule getIdToken={getIdToken} />}
 
           {activeModule === 'readiness' && <ReleaseReadinessModule getIdToken={getIdToken} />}
+          {activeModule === 'market_intelligence' && (platformAdmin ? <MarketIntelligenceModule getIdToken={getIdToken} /> : <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">Market Intelligence is restricted to Atoll Desk platform administrators.</div>)}
 
           {activeModule === 'treasury' && (
             <TreasuryAnalyticsModule

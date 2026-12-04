@@ -12,7 +12,8 @@ export type ModuleId =
   | 'accounting'
   | 'treasury'
   | 'partner_platform'
-  | 'readiness';
+  | 'readiness'
+  | 'market_intelligence';
 
 export type PropertyKind = 'resort' | 'hotel' | 'guesthouse';
 export type TransferType = 'Seaplane' | 'Speedboat' | 'Domestic + Speedboat';

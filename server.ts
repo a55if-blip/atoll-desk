@@ -10,6 +10,7 @@ import { requireTenantAccess } from './src/middleware/tenantAccess.ts';
 import { registerTenantDashboardRoutes } from './src/server/tenantDashboardRoutes.ts';
 import { registerPartnerRegistrationRoutes } from './src/server/partnerRegistrationRoutes.ts';
 import { registerMinistryCatalogAdminRoute } from './src/server/ministryCatalogAdminRoute.ts';
+import { registerMarketIntelligenceRoute } from './src/server/marketIntelligenceRoute.ts';
 import { registerTimelinesAiWebhook } from './src/server/timelinesAiWebhook.ts';
 import { and, eq } from 'drizzle-orm';
 import { db, pool } from './src/db/index.ts';
@@ -305,6 +306,7 @@ async function startServer() {
   registerPartnerRegistrationRoutes(app);
   registerTimelinesAiWebhook(app);
   registerMinistryCatalogAdminRoute(app);
+  registerMarketIntelligenceRoute(app);
 
   // Default-deny tenant boundary for every legacy API route. New partner
   // endpoints must be explicitly tenant-scoped and registered above this
