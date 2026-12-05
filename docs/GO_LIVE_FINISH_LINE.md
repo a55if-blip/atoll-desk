@@ -8,7 +8,7 @@ This register is the release control plane for the remaining work. A local test,
 
 ## Current evidence supersession
 
-The 2026-12-05 recovery and migration evidence in `docs/DEC05_LIVE_VERIFICATION.md` supersedes the older snapshot below. A fresh production logical export now exists in the v2 recovery bucket and passed a signed, isolated PostgreSQL 18 restore. The exact 19-migration stack and production migration-runner path also passed against a fresh isolated restore, including schema, row-preservation, tenant and 50/50 commission-contract checks. Managed Cloud SQL backups/PITR remain disabled, no recurring export schedule is configured, and production DDL has not yet been run. The new production candidate is tagged/no-traffic; its workspace health remains blocked until the production schema is migrated.
+The 2026-12-05 recovery and migration evidence in `docs/DEC05_LIVE_VERIFICATION.md` supersedes the older snapshot below. A fresh production logical export now exists in the v2 recovery bucket and passed a signed, isolated PostgreSQL 18 restore. The exact 19-migration stack and production migration-runner path also passed against a fresh isolated restore, including schema, row-preservation, tenant and 50/50 commission-contract checks. Managed Cloud SQL backups/PITR remain disabled, no recurring export schedule is configured, and production DDL has not yet been run. The new production candidate is tagged/no-traffic; its workspace health remains blocked until the production schema is migrated. The first migration job confirmed the app role lacks DDL privileges. A one-transaction Cloud SQL import artifact has passed a fresh-restore rehearsal and is awaiting the Cloud SQL import service-agent access and production import.
 
 ## Release sequence
 
