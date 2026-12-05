@@ -1,4 +1,4 @@
-CREATE TABLE "audit_events" (
+CREATE TABLE IF NOT EXISTS "audit_events" (
 	"id" text PRIMARY KEY NOT NULL,
 	"event_timestamp" text NOT NULL,
 	"actor" text NOT NULL,
@@ -8,7 +8,7 @@ CREATE TABLE "audit_events" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "availability_records" (
+CREATE TABLE IF NOT EXISTS "availability_records" (
 	"id" text PRIMARY KEY NOT NULL,
 	"property_id" text NOT NULL,
 	"room_category_id" text NOT NULL,
@@ -23,7 +23,7 @@ CREATE TABLE "availability_records" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "bank_feed_lines" (
+CREATE TABLE IF NOT EXISTS "bank_feed_lines" (
 	"id" text PRIMARY KEY NOT NULL,
 	"line_date" text NOT NULL,
 	"account_id" text NOT NULL,
@@ -36,7 +36,7 @@ CREATE TABLE "bank_feed_lines" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "booking_finance_links" (
+CREATE TABLE IF NOT EXISTS "booking_finance_links" (
 	"booking_ref" text PRIMARY KEY NOT NULL,
 	"enquiry_id" text NOT NULL,
 	"guest_name" text NOT NULL,
@@ -57,7 +57,7 @@ CREATE TABLE "booking_finance_links" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "chat_messages" (
+CREATE TABLE IF NOT EXISTS "chat_messages" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"user_id" integer NOT NULL,
 	"session_id" text NOT NULL,
@@ -68,7 +68,7 @@ CREATE TABLE "chat_messages" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "ci_ai_extractions" (
+CREATE TABLE IF NOT EXISTS "ci_ai_extractions" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"customer_id" text NOT NULL,
 	"chat_id" text NOT NULL,
@@ -89,7 +89,7 @@ CREATE TABLE "ci_ai_extractions" (
 	CONSTRAINT "ci_ai_extractions_provider_message_id_unique" UNIQUE("provider_message_id")
 );
 --> statement-breakpoint
-CREATE TABLE "ci_approval_records" (
+CREATE TABLE IF NOT EXISTS "ci_approval_records" (
 	"id" text PRIMARY KEY NOT NULL,
 	"customer_id" text,
 	"chat_id" text,
@@ -110,7 +110,7 @@ CREATE TABLE "ci_approval_records" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "ci_customers" (
+CREATE TABLE IF NOT EXISTS "ci_customers" (
 	"id" text PRIMARY KEY NOT NULL,
 	"display_label" text NOT NULL,
 	"masked_whatsapp" text NOT NULL,
@@ -133,7 +133,7 @@ CREATE TABLE "ci_customers" (
 	CONSTRAINT "ci_customers_contact_hash_unique" UNIQUE("contact_hash")
 );
 --> statement-breakpoint
-CREATE TABLE "ci_rollout_checklist" (
+CREATE TABLE IF NOT EXISTS "ci_rollout_checklist" (
 	"id" text PRIMARY KEY NOT NULL,
 	"stage_number" integer NOT NULL,
 	"phase_label" text NOT NULL,
@@ -143,7 +143,7 @@ CREATE TABLE "ci_rollout_checklist" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "ci_whatsapp_chats" (
+CREATE TABLE IF NOT EXISTS "ci_whatsapp_chats" (
 	"id" text PRIMARY KEY NOT NULL,
 	"account_id" text NOT NULL,
 	"customer_id" text NOT NULL,
@@ -160,7 +160,7 @@ CREATE TABLE "ci_whatsapp_chats" (
 	CONSTRAINT "ci_whatsapp_chats_provider_chat_id_unique" UNIQUE("provider_chat_id")
 );
 --> statement-breakpoint
-CREATE TABLE "commercial_enquiries" (
+CREATE TABLE IF NOT EXISTS "commercial_enquiries" (
 	"id" text PRIMARY KEY NOT NULL,
 	"channel" text NOT NULL,
 	"received_at" text NOT NULL,
@@ -194,7 +194,7 @@ CREATE TABLE "commercial_enquiries" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "commercial_properties" (
+CREATE TABLE IF NOT EXISTS "commercial_properties" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
 	"atoll" text NOT NULL,
@@ -213,7 +213,7 @@ CREATE TABLE "commercial_properties" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "journal_entries" (
+CREATE TABLE IF NOT EXISTS "journal_entries" (
 	"id" text PRIMARY KEY NOT NULL,
 	"entry_date" text NOT NULL,
 	"reference" text NOT NULL,
@@ -228,7 +228,7 @@ CREATE TABLE "journal_entries" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "journal_lines" (
+CREATE TABLE IF NOT EXISTS "journal_lines" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"journal_id" text NOT NULL,
 	"account_code" text NOT NULL,
@@ -237,7 +237,7 @@ CREATE TABLE "journal_lines" (
 	"credit_usd" double precision DEFAULT 0 NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "ledger_accounts" (
+CREATE TABLE IF NOT EXISTS "ledger_accounts" (
 	"code" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
 	"type" text NOT NULL,
@@ -245,7 +245,7 @@ CREATE TABLE "ledger_accounts" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "property_media" (
+CREATE TABLE IF NOT EXISTS "property_media" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"user_id" integer,
 	"property_key" text NOT NULL,
@@ -259,7 +259,7 @@ CREATE TABLE "property_media" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "property_videos" (
+CREATE TABLE IF NOT EXISTS "property_videos" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"user_id" integer,
 	"property_key" text NOT NULL,
@@ -272,7 +272,7 @@ CREATE TABLE "property_videos" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "rate_records" (
+CREATE TABLE IF NOT EXISTS "rate_records" (
 	"id" text PRIMARY KEY NOT NULL,
 	"property_id" text NOT NULL,
 	"room_category_id" text NOT NULL,
@@ -292,7 +292,7 @@ CREATE TABLE "rate_records" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "refund_cases" (
+CREATE TABLE IF NOT EXISTS "refund_cases" (
 	"id" text PRIMARY KEY NOT NULL,
 	"booking_ref" text NOT NULL,
 	"guest_name" text NOT NULL,
@@ -314,7 +314,7 @@ CREATE TABLE "refund_cases" (
 	CONSTRAINT "refund_cases_idempotency_key_unique" UNIQUE("idempotency_key")
 );
 --> statement-breakpoint
-CREATE TABLE "treasury_accounts" (
+CREATE TABLE IF NOT EXISTS "treasury_accounts" (
 	"id" text PRIMARY KEY NOT NULL,
 	"label" text NOT NULL,
 	"channel" text NOT NULL,
@@ -327,7 +327,7 @@ CREATE TABLE "treasury_accounts" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "users" (
+CREATE TABLE IF NOT EXISTS "users" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"uid" text NOT NULL,
 	"email" text NOT NULL,
@@ -337,7 +337,7 @@ CREATE TABLE "users" (
 	CONSTRAINT "users_uid_unique" UNIQUE("uid")
 );
 --> statement-breakpoint
-CREATE TABLE "whatsapp_accounts" (
+CREATE TABLE IF NOT EXISTS "whatsapp_accounts" (
 	"id" text PRIMARY KEY NOT NULL,
 	"provider" text NOT NULL,
 	"account_label" text NOT NULL,
@@ -352,27 +352,27 @@ CREATE TABLE "whatsapp_accounts" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "availability_records" ADD CONSTRAINT "availability_records_property_id_commercial_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."commercial_properties"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "availability_records" ADD CONSTRAINT "availability_records_updated_by_user_id_users_id_fk" FOREIGN KEY ("updated_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "bank_feed_lines" ADD CONSTRAINT "bank_feed_lines_account_id_treasury_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."treasury_accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "bank_feed_lines" ADD CONSTRAINT "bank_feed_lines_matched_journal_id_journal_entries_id_fk" FOREIGN KEY ("matched_journal_id") REFERENCES "public"."journal_entries"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "chat_messages" ADD CONSTRAINT "chat_messages_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "ci_ai_extractions" ADD CONSTRAINT "ci_ai_extractions_customer_id_ci_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."ci_customers"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "ci_ai_extractions" ADD CONSTRAINT "ci_ai_extractions_chat_id_ci_whatsapp_chats_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."ci_whatsapp_chats"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "ci_approval_records" ADD CONSTRAINT "ci_approval_records_customer_id_ci_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."ci_customers"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "ci_approval_records" ADD CONSTRAINT "ci_approval_records_chat_id_ci_whatsapp_chats_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."ci_whatsapp_chats"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "ci_whatsapp_chats" ADD CONSTRAINT "ci_whatsapp_chats_account_id_whatsapp_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."whatsapp_accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "ci_whatsapp_chats" ADD CONSTRAINT "ci_whatsapp_chats_customer_id_ci_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."ci_customers"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "commercial_enquiries" ADD CONSTRAINT "commercial_enquiries_property_id_commercial_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."commercial_properties"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "commercial_enquiries" ADD CONSTRAINT "commercial_enquiries_created_by_user_id_users_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "journal_entries" ADD CONSTRAINT "journal_entries_created_by_user_id_users_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "journal_lines" ADD CONSTRAINT "journal_lines_journal_id_journal_entries_id_fk" FOREIGN KEY ("journal_id") REFERENCES "public"."journal_entries"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "journal_lines" ADD CONSTRAINT "journal_lines_account_code_ledger_accounts_code_fk" FOREIGN KEY ("account_code") REFERENCES "public"."ledger_accounts"("code") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "property_media" ADD CONSTRAINT "property_media_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "property_videos" ADD CONSTRAINT "property_videos_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "rate_records" ADD CONSTRAINT "rate_records_property_id_commercial_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."commercial_properties"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "rate_records" ADD CONSTRAINT "rate_records_created_by_user_id_users_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "availability_prop_room_date_uniq" ON "availability_records" USING btree ("property_id","room_category_id","date");--> statement-breakpoint
-CREATE INDEX "commercial_enquiries_contact_hash_idx" ON "commercial_enquiries" USING btree ("contact_hash");--> statement-breakpoint
-CREATE INDEX "commercial_enquiries_prop_room_idx" ON "commercial_enquiries" USING btree ("property_id","room_category_id");--> statement-breakpoint
-CREATE INDEX "rate_records_prop_room_status_idx" ON "rate_records" USING btree ("property_id","room_category_id","status");
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'availability_records_property_id_commercial_properties_id_fk' AND conrelid = 'public.availability_records'::regclass) THEN ALTER TABLE "availability_records" ADD CONSTRAINT "availability_records_property_id_commercial_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."commercial_properties"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'availability_records_updated_by_user_id_users_id_fk' AND conrelid = 'public.availability_records'::regclass) THEN ALTER TABLE "availability_records" ADD CONSTRAINT "availability_records_updated_by_user_id_users_id_fk" FOREIGN KEY ("updated_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'bank_feed_lines_account_id_treasury_accounts_id_fk' AND conrelid = 'public.bank_feed_lines'::regclass) THEN ALTER TABLE "bank_feed_lines" ADD CONSTRAINT "bank_feed_lines_account_id_treasury_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."treasury_accounts"("id") ON DELETE no action ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'bank_feed_lines_matched_journal_id_journal_entries_id_fk' AND conrelid = 'public.bank_feed_lines'::regclass) THEN ALTER TABLE "bank_feed_lines" ADD CONSTRAINT "bank_feed_lines_matched_journal_id_journal_entries_id_fk" FOREIGN KEY ("matched_journal_id") REFERENCES "public"."journal_entries"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chat_messages_user_id_users_id_fk' AND conrelid = 'public.chat_messages'::regclass) THEN ALTER TABLE "chat_messages" ADD CONSTRAINT "chat_messages_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ci_ai_extractions_customer_id_ci_customers_id_fk' AND conrelid = 'public.ci_ai_extractions'::regclass) THEN ALTER TABLE "ci_ai_extractions" ADD CONSTRAINT "ci_ai_extractions_customer_id_ci_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."ci_customers"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ci_ai_extractions_chat_id_ci_whatsapp_chats_id_fk' AND conrelid = 'public.ci_ai_extractions'::regclass) THEN ALTER TABLE "ci_ai_extractions" ADD CONSTRAINT "ci_ai_extractions_chat_id_ci_whatsapp_chats_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."ci_whatsapp_chats"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ci_approval_records_customer_id_ci_customers_id_fk' AND conrelid = 'public.ci_approval_records'::regclass) THEN ALTER TABLE "ci_approval_records" ADD CONSTRAINT "ci_approval_records_customer_id_ci_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."ci_customers"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ci_approval_records_chat_id_ci_whatsapp_chats_id_fk' AND conrelid = 'public.ci_approval_records'::regclass) THEN ALTER TABLE "ci_approval_records" ADD CONSTRAINT "ci_approval_records_chat_id_ci_whatsapp_chats_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."ci_whatsapp_chats"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ci_whatsapp_chats_account_id_whatsapp_accounts_id_fk' AND conrelid = 'public.ci_whatsapp_chats'::regclass) THEN ALTER TABLE "ci_whatsapp_chats" ADD CONSTRAINT "ci_whatsapp_chats_account_id_whatsapp_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."whatsapp_accounts"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ci_whatsapp_chats_customer_id_ci_customers_id_fk' AND conrelid = 'public.ci_whatsapp_chats'::regclass) THEN ALTER TABLE "ci_whatsapp_chats" ADD CONSTRAINT "ci_whatsapp_chats_customer_id_ci_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."ci_customers"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'commercial_enquiries_property_id_commercial_properties_id_fk' AND conrelid = 'public.commercial_enquiries'::regclass) THEN ALTER TABLE "commercial_enquiries" ADD CONSTRAINT "commercial_enquiries_property_id_commercial_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."commercial_properties"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'commercial_enquiries_created_by_user_id_users_id_fk' AND conrelid = 'public.commercial_enquiries'::regclass) THEN ALTER TABLE "commercial_enquiries" ADD CONSTRAINT "commercial_enquiries_created_by_user_id_users_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'journal_entries_created_by_user_id_users_id_fk' AND conrelid = 'public.journal_entries'::regclass) THEN ALTER TABLE "journal_entries" ADD CONSTRAINT "journal_entries_created_by_user_id_users_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'journal_lines_journal_id_journal_entries_id_fk' AND conrelid = 'public.journal_lines'::regclass) THEN ALTER TABLE "journal_lines" ADD CONSTRAINT "journal_lines_journal_id_journal_entries_id_fk" FOREIGN KEY ("journal_id") REFERENCES "public"."journal_entries"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'journal_lines_account_code_ledger_accounts_code_fk' AND conrelid = 'public.journal_lines'::regclass) THEN ALTER TABLE "journal_lines" ADD CONSTRAINT "journal_lines_account_code_ledger_accounts_code_fk" FOREIGN KEY ("account_code") REFERENCES "public"."ledger_accounts"("code") ON DELETE no action ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'property_media_user_id_users_id_fk' AND conrelid = 'public.property_media'::regclass) THEN ALTER TABLE "property_media" ADD CONSTRAINT "property_media_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'property_videos_user_id_users_id_fk' AND conrelid = 'public.property_videos'::regclass) THEN ALTER TABLE "property_videos" ADD CONSTRAINT "property_videos_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rate_records_property_id_commercial_properties_id_fk' AND conrelid = 'public.rate_records'::regclass) THEN ALTER TABLE "rate_records" ADD CONSTRAINT "rate_records_property_id_commercial_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."commercial_properties"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rate_records_created_by_user_id_users_id_fk' AND conrelid = 'public.rate_records'::regclass) THEN ALTER TABLE "rate_records" ADD CONSTRAINT "rate_records_created_by_user_id_users_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "availability_prop_room_date_uniq" ON "availability_records" USING btree ("property_id","room_category_id","date");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "commercial_enquiries_contact_hash_idx" ON "commercial_enquiries" USING btree ("contact_hash");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "commercial_enquiries_prop_room_idx" ON "commercial_enquiries" USING btree ("property_id","room_category_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rate_records_prop_room_status_idx" ON "rate_records" USING btree ("property_id","room_category_id","status");

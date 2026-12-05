@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 
 import { ValidatedForm } from './ValidatedForm';
+import { getPartnerWorkspaceSlug } from '../utils/publicRouting';
 type TokenGetter = (forceRefresh?: boolean) => Promise<string | null>;
 interface Props { getIdToken: TokenGetter }
 type DashboardPayload = Record<string, any>;
 
 export function PartnerPlatformModule({ getIdToken }: Props) {
+  const workspaceSlug = getPartnerWorkspaceSlug(window.location.pathname);
   const [payload, setPayload] = useState<DashboardPayload | null>(null);
   const [mode, setMode] = useState<'platform' | 'partner' | 'onboarding' | null>(null);
   const [onboarding, setOnboarding] = useState<any>(null);
@@ -39,13 +41,17 @@ export function PartnerPlatformModule({ getIdToken }: Props) {
     const response = await fetch(path, {
       method,
       cache: 'no-store',
-      headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: {
+        Authorization: 'Bearer ' + token,
+        ...(workspaceSlug ? { 'X-Atoll-Workspace-Slug': workspaceSlug } : {}),
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || 'Request failed (' + response.status + ').');
     return data;
-  }, [getIdToken]);
+  }, [getIdToken, workspaceSlug]);
 
   const load = useCallback(async () => {
     setLoading(true);

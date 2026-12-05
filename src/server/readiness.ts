@@ -141,7 +141,7 @@ function evaluateProductionRecovery(env: ReadinessEnvironment, nowMs: number): P
   const archiveEntries = Number(env.ATOLL_RECOVERY_ARCHIVE_ENTRIES);
   const generationsValid = POSITIVE_INTEGER.test(env.ATOLL_RECOVERY_VERIFIED_GENERATION || '')
     && POSITIVE_INTEGER.test(env.ATOLL_RECOVERY_MANIFEST_GENERATION || '');
-  const methodValid = ['authorized-mac-postgres18-restore', 'cloud-build-postgres18-restore']
+  const methodValid = ['authorized-mac-postgres18-restore', 'cloud-build-postgres18-restore', 'cloud-run-job-postgres18-restore']
     .includes(env.ATOLL_RECOVERY_VERIFICATION_METHOD || '');
   const verified = Number.isFinite(maxAgeHours)
     && maxAgeHours > 0
