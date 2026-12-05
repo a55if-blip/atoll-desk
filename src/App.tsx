@@ -680,7 +680,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [getIdToken, authLoading, user]);
+  }, [getIdToken, authLoading, partnerWorkspaceSlug, user]);
 
   const pushAudit = (
     actor: string,
@@ -699,7 +699,7 @@ export default function App() {
       },
       ...prev,
     ]);
-    if (user) {
+    if (user && !partnerWorkspaceSlug) {
       void financeFetch('/api/finance/audit', {
         method: 'POST',
         body: JSON.stringify({ actor, domain, action, detail }),

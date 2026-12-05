@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { getPartnerWorkspaceSlug, resolveAtollDeskRoute } from '../src/utils/publicRouting';
 
 test('platform apex and www root serve the public landing page', () => {
@@ -32,4 +33,17 @@ test('partner workspace slug is parsed only from the explicit /app route', () =>
   assert.equal(getPartnerWorkspaceSlug('/partner/reservationsandsales'), null);
   assert.equal(getPartnerWorkspaceSlug('/app/partner/%2Fadmin'), null);
   assert.equal(getPartnerWorkspaceSlug('/app/partner/../admin'), null);
+});
+
+
+test('partner workspace route sends its selector and fails closed instead of falling back to platform UI', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /getPartnerWorkspaceSlug\(window\.location\.pathname\)/);
+  assert.match(app, /partnerWorkspaceSlug = getPartnerWorkspaceSlug\(window\.location\.pathname\)/);
+  assert.match(app, /workspaceHeaders\['X-Atoll-Workspace-Slug'\] = partnerWorkspaceSlug/);
+  assert.match(app, /if \(partnerWorkspaceSlug\)[\s\S]*?The partner workspace service is unavailable/);
+  assert.match(app, /if \(partnerWorkspaceSlug\)[\s\S]*?You are not authorized for this partner workspace/);
+  assert.match(app, /if \(!user \|\| partnerWorkspaceSlug\) return/);
+  assert.match(app, /user && !partnerWorkspaceSlug/);
+  assert.match(app, /headers\.set\('X-Atoll-Workspace-Slug', partnerWorkspaceSlug\)/);
 });

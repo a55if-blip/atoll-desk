@@ -300,8 +300,8 @@ test('partner workspace browser route propagates the slug only as an authorizati
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const partnerUi = readFileSync(new URL('../src/components/PartnerPlatformModule.tsx', import.meta.url), 'utf8');
   const publicPage = readFileSync(new URL('../src/components/PublicLandingPage.tsx', import.meta.url), 'utf8');
-  assert.match(app, /getPartnerWorkspaceSlug\(window\.location\.pathname\)/);
-  assert.match(app, /workspaceHeaders\['X-Atoll-Workspace-Slug'\] = workspaceSlug/);
+  assert.match(app, /partnerWorkspaceSlug = getPartnerWorkspaceSlug\(window\.location\.pathname\)/);
+  assert.match(app, /if \(partnerWorkspaceSlug\) workspaceHeaders\['X-Atoll-Workspace-Slug'\] = partnerWorkspaceSlug/);
   assert.match(partnerUi, /getPartnerWorkspaceSlug\(window\.location\.pathname\)/);
   assert.match(partnerUi, /'X-Atoll-Workspace-Slug': workspaceSlug/);
   assert.match(publicPage, /\/app\/partner\/reservationsandsales/);
