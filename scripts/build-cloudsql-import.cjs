@@ -9,7 +9,10 @@ const database = process.env.MIGRATION_EXPECTED_DB || 'cloud_sql_production_data
 const migrationTable = process.env.MIGRATION_TABLE || (environment === 'production' ? 'atoll_production_migrations' : 'atoll_verification_migrations');
 const appUser = process.env.APP_DB_USER || 'ai_studio_app_user';
 const gitCommit = process.env.MIGRATION_GIT_COMMIT || 'unknown';
-const entries = JSON.parse(fs.readFileSync(path.join(migrationDirectory, 'meta', '_journal.json'), 'utf8')).entries.sort((a, b) => a.idx - b.idx);
+const entries = JSON.parse(fs.readFileSync(path.join(migrationDirectory, 'meta', '_journal.json'), 'utf8')).entries;
+for (let index = 0; index < entries.length; index += 1) {
+  if (entries[index].idx !== index) throw new Error('Migration journal must be in contiguous index order.');
+}
 
 if (!['production','verification'].includes(environment)) throw new Error('MIGRATION_ENVIRONMENT must be production or verification.');
 if (environment === 'production' && (database !== 'cloud_sql_production_database' || migrationTable !== 'atoll_production_migrations')) throw new Error('Production target/table guard rejected this import.');

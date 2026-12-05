@@ -31,7 +31,10 @@ if (environment === 'staging' && (database !== 'atoll_desk_staging' || migration
 
 const migrationDirectory = '/app/drizzle';
 const journal = JSON.parse(fs.readFileSync(path.join(migrationDirectory, 'meta', '_journal.json'), 'utf8'));
-const entries = [...journal.entries].sort((a, b) => a.idx - b.idx);
+const entries = [...journal.entries];
+for (let index = 0; index < entries.length; index += 1) {
+  if (entries[index].idx !== index) throw new Error('Migration journal must be in contiguous index order.');
+}
 const client = new Client({
   host: process.env.SQL_HOST,
   port: Number(process.env.SQL_PORT || 5432),
@@ -42,9 +45,11 @@ const client = new Client({
   statement_timeout: 120000,
 });
 
-async function sampleCounts() {
+const sampleCounts = async () => {
   const counts = {};
-  for (const table of ['users', 'journal_entries', 'ci_customers', 'ci_whatsapp_chats']) {
+  const tablesToSample = ['users', 'journal_entries', 'ci_customers', 'ci_whatsapp_chats'];
+  for (let index = 0; index < tablesToSample.length; index += 1) {
+    const table = tablesToSample[index];
     const exists = await client.query('SELECT to_regclass($1) IS NOT NULL AS present', [`public.${table}`]);
     if (exists.rows[0].present) {
       const result = await client.query(`SELECT count(*)::int AS n FROM public.${table}`);
@@ -52,7 +57,7 @@ async function sampleCounts() {
     }
   }
   return counts;
-}
+};
 
 (async () => {
   await client.connect();
@@ -79,7 +84,11 @@ async function sampleCounts() {
       const createdAt = Number(entry.when);
       const custom = await client.query(`SELECT sha256 FROM public.${migrationTable} WHERE name=$1`, [name]);
       const drizzleAtTime = await client.query('SELECT hash FROM drizzle.__drizzle_migrations WHERE created_at=$1', [createdAt]);
-      if (drizzleAtTime.rows.some((row) => row.hash !== hash)) {
+      let hasDrizzleHashMismatch = false;
+      for (const row of drizzleAtTime.rows) {
+        if (row.hash !== hash) hasDrizzleHashMismatch = true;
+      }
+      if (hasDrizzleHashMismatch) {
         throw new Error(`Drizzle migration history hash mismatch for ${name}.`);
       }
       if (custom.rowCount && custom.rows[0].sha256 !== hash) {
@@ -175,7 +184,7 @@ async function sampleCounts() {
   } finally {
     await client.end();
   }
-})().catch((error) => {
-  console.error('MIGRATION_FAILED', error.message);
+})().catch(() => {
+  console.error('MIGRATION_FAILED');
   process.exit(1);
 });

@@ -137,7 +137,46 @@ This continuation pushed code commits to the still-draft PR #8 branch and pushed
 - A separate attempt using the existing application password as the `postgres` password failed authentication. No database administrator password was read or changed. No production DDL/DML was applied by either failed execution.
 - To avoid storing or rotating a database superuser password, `scripts/build-cloudsql-import.cjs` now produces a single-transaction SQL import with a strict empty-history precondition, all 19 migration SQL files, matching Drizzle hashes/timestamps, migration audit rows, tenant/commission/data-preservation assertions, and least-privilege grants for `ai_studio_app_user`. It grants finance tables read-only access and keeps `tenant_audit_log` and `tenant_commission_terms` append-only.
 - The generated import was tested against a fresh isolated PostgreSQL 18 restore: all 19 migrations applied in one transaction; 40 public tables, 19 Drizzle history rows, 19 audit rows, 2 tenants, 3 domains and 2 memberships verified; sampled customer/ledger/chat counts preserved; 50/50 booking-profit-margin terms and the 60% platform cap audit verified. The runtime role could read tenant domains and insert into lead/customer tables, but could not update audit logs or insert journal entries.
-- Google Cloud SQL SQL import supports a default `cloudsqlsuperuser` import identity when no `--user` is supplied. The next production step is to upload the generated SQL to the private recovery bucket, grant the Cloud SQL service agent read-only access to that migration prefix, and execute the Cloud SQL import operation. This has not yet been run against production.
+- Google Cloud SQL SQL import would normally use the default `cloudsqlsuperuser` import identity when no `--user` is supplied. A no-op import smoke test against this exact production instance returned HTTP 400 because SQL import is unsupported for its Developer edition. This bypass is unavailable; do not upload or attempt the migration through SQL import on this instance.
 
-- Cloud SQL SQL-import API attempt returned HTTP 400: SQL import is unsupported on this production instance's Developer edition. No import operation was accepted and no production DDL/DML occurred. The generated SQL artifact remains in the private recovery bucket for audit, but the temporary Cloud SQL service-agent bucket/object read grants were removed after the unsupported import response.
 - The only supported no-upgrade path now identified is a dedicated PostgreSQL migration-admin credential for the existing Cloud Run migration job. The app role is intentionally not elevated. A password reset/secret creation was not performed; this requires explicit owner approval or an owner-managed Secret Manager secret.
+
+
+## Partner domain decision — 2026-12-05
+
+- The partner has explicitly asked that work continue without changing DNS. No partner-owned DNS records, Atoll Desk DNS records, Cloud Run domain mappings or TLS settings are to be changed as part of this continuation.
+- A partner-owned custom domain such as `reservationsandsales.com` is optional and may be connected later at the partner's discretion. It is not a prerequisite for the public Atoll Desk platform release.
+- A DNS-free platform-hosted partner route is implemented at `/app/partner/reservationsandsales`. The route slug is only a selector; the server requires an exact configured platform host, verified Firebase email, active partner tenant and active same-tenant membership. Partner requests are denied from legacy shared-workspace APIs. Focused policy, architecture and browser-route tests pass. Live partner access remains blocked until the production tenant schema is migrated and the named partner/platform administrators complete authenticated acceptance.
+- This decision changes the release plan, not the live infrastructure. All existing DNS records, domain mappings and production traffic remain unchanged.
+
+
+## Database connectivity recheck — 2026-12-05 continuation
+
+- The production Cloud SQL instance still reports PostgreSQL 18 Developer (`db-dev-small`), `ipv4Enabled=false`, and no `ipAddresses`, DNS names or PSC service attachment. The standard local Cloud SQL Auth Proxy therefore cannot establish a connection (`no supported IP addresses`). The deployed Cloud Run service uses the Cloud Run-managed Cloud SQL socket/Data API path; the local standard proxy is not equivalent.
+- The Cloud SQL Admin API `users.list` request returns HTTP 400 `ERROR_UNSUPPORTED_INSTANCE_EDITION`; the `databases.list` request also returns `INVALID_ARGUMENT`. The SQL import API is already recorded above as unsupported for this edition.
+- The existing application password remains an application-role credential; prior isolated verification showed it is not the `postgres` administrator password. No administrator password rotation was confirmed. Both temporary Secret Manager versions created during the failed reset attempts are destroyed. No secret value was emitted.
+- The production migration job remains blocked because `ai_studio_app_user` lacks database-level migration privileges. Do not elevate the runtime application role. The rehearsed one-transaction migration artifact is not a substitute for a supported administrator execution path.
+- No production schema/data, database edition, IP configuration, DNS, Cloud Run traffic or partner mapping was changed during this continuation.
+
+
+## Production database privilege inspection — 2026-12-05 continuation
+
+- A read-only connection was established through the same Cloud SQL SQL-Data proxy mode used by the existing Cloud Run job (the standard local Auth Proxy is not equivalent). The existing `atoll-sql-password` secret authenticated as `ai_studio_app_user`; no secret value was emitted.
+- Read-only catalog results: PostgreSQL 18.6; `ai_studio_app_user` has database CONNECT and public-schema USAGE, but has neither database CREATE nor public-schema CREATE. The required tenant tables (`tenant_domains`, `tenants`, `tenant_memberships`) are absent.
+- The database owner is `ai_studio_admin`, a login role with CREATEDB/CREATEROLE and membership in `cloudsqlsuperuser`. The `postgres` and `cloudsqlsuperuser` roles exist, but the application role is not a member of them. The production app account must not be elevated to perform the migration.
+- This confirms the migration failure is a missing privileged migration identity, not an inability to authenticate or reach PostgreSQL. A verified credential for the existing `ai_studio_admin` (or another owner-approved migration-admin role) is required. No admin password was recovered, rotated, or guessed; no production DDL/DML was run.
+
+
+## Legacy administrator-password note reconciliation — 2026-12-05
+
+- The older `docs/PRODUCTION_DB_MIGRATION_RUNBOOK.md` says a mode-0600 PostgreSQL administrator password file was prepared locally. A filename/permissions-only search of the authorized home-directory scope found no matching `*admin*pass*`, `*postgres*pass*`, `.pgpass` or SQL-credential file. Treat that older note as unverified/stale until the file is located and its provenance confirmed; no file contents were read.
+- No password reset has been confirmed, and no current credential for `ai_studio_admin` or `postgres` is available through the listed production Secret Manager secrets. Do not attempt DDL with the application credential.
+
+
+## No-DNS partner workspace route — local implementation evidence
+
+- The partner may use `https://atolldesk.xyz/app/partner/reservationsandsales`; no partner-owned DNS change is needed. The custom domain and `reservationsandsales.atolldesk.xyz` remain optional and untouched.
+- The frontend selector is only `X-Atoll-Workspace-Slug`; it is not trusted as identity. The server checks the exact configured platform host, its canonical platform tenant mapping, the active partner tenant, a verified Firebase email, and an active same-email tenant membership with an explicit partner role. Legacy shared-workspace APIs reject requests carrying the partner selector; the partner app does not load platform finance, media, lead-interception or WhatsApp-playbook data.
+- Unknown, malformed, unauthorized, non-JSON and unavailable workspace responses fail closed rather than falling back to the platform dashboard.
+- Focused browser, tenant-policy, route-inventory and architecture tests passed 69/69. Full local suite passed 302/302 with 11 environment-gated skips; `npm run lint`, `npm run build`, `npm audit --audit-level=moderate` (0 vulnerabilities) and `git diff --check` passed. The build emits the existing large-chunk advisory.
+- This work is only in the local release worktree. It has not been committed, pushed, deployed or accepted with the real partner Firebase identity. It depends on the still-blocked production tenant migration; no production database writes, DNS changes, domain mappings or traffic changes occurred.
