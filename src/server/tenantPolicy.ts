@@ -16,6 +16,7 @@ export interface TenantMembershipRecord {
 }
 export interface TenantAccessInput {
   host: string;
+  platformTenantId?: string;
   email: string;
   emailVerified: boolean;
   domains: TenantDomainRecord[];
@@ -129,7 +130,11 @@ export function resolveTenantAccess(input: TenantAccessInput): TenantAccessResul
     (membership) => membership.email.trim().toLowerCase() === email,
   );
   const activeMemberships = matchingMemberships.filter((membership) => membership.status === 'active');
-  const platformMembership = activeMemberships.find((membership) => membership.role === 'platform_superuser');
+  const platformTenantId = input.platformTenantId ?? input.domains.find((item) => item.tenantType === 'platform')?.tenantId;
+  // Platform override is valid only for a membership scoped to the platform tenant.
+  const platformMembership = activeMemberships.find((membership) =>
+    membership.tenantId === platformTenantId && membership.role === 'platform_superuser',
+  );
 
   // A platform superuser may enter the platform's own unverified domain to
   // complete its DNS challenge. No partner domain receives this exception.
@@ -144,6 +149,12 @@ export function resolveTenantAccess(input: TenantAccessInput): TenantAccessResul
   if (!membership) {
     const inactive = matchingMemberships.some((item) => item.tenantId === domain.tenantId && item.status !== 'active');
     return { allowed: false, reason: inactive ? 'membership_inactive' : 'membership_missing' };
+  }
+  // Platform domains accept only platform-superuser memberships; partner domains
+  // must never gain a platform override from a partner-scoped role string.
+  if ((domain.tenantType === 'platform' && membership.role !== 'platform_superuser') ||
+      (domain.tenantType === 'partner' && membership.role === 'platform_superuser')) {
+    return { allowed: false, reason: 'membership_missing' };
   }
   return { allowed: true, tenantId: domain.tenantId, role: membership.role, platformOverride: false };
 }

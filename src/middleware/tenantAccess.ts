@@ -69,6 +69,7 @@ export async function requireTenantAccess(req: AuthRequest, res: Response, next:
 
     const access = resolveTenantAccess({
       host: hostname,
+      platformTenantId: 'tenant-atolldesk-platform',
       email,
       emailVerified,
       domains: [{

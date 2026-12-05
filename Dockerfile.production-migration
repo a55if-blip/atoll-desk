@@ -1,0 +1,5 @@
+FROM us-west1-docker.pkg.dev/maldivesagent-72de7-492913/atoll-staging/migration-runner@sha256:4cfa9c61db7e6ca9427cfb19e3b211fb378d36f315783faa040f01a47a8d324a
+WORKDIR /app
+COPY drizzle /app/drizzle
+COPY scripts/migrate.cjs /app/migrate.cjs
+CMD ["node", "migrate.cjs"]

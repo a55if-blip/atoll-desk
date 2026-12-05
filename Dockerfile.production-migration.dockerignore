@@ -1,0 +1,5 @@
+**
+!drizzle
+!drizzle/**
+!scripts
+!scripts/migrate.cjs

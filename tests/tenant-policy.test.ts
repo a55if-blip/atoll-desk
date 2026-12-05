@@ -59,6 +59,26 @@ test('partner admin is denied on a different partner domain', () => {
   }), { allowed: false, reason: 'membership_missing' });
 });
 
+test('platform override requires a platform-tenant membership, not a partner-scoped role string', () => {
+  const partnerScopedPlatformRole: TenantMembershipRecord[] = [
+    { tenantId: 'partner-a', email: 'intruder@example.com', role: 'platform_superuser', status: 'active' },
+  ];
+  assert.deepEqual(resolveTenantAccess({
+    host: 'reservationsandsales.com', email: 'intruder@example.com',
+    emailVerified: true, domains, memberships: partnerScopedPlatformRole,
+  }), { allowed: false, reason: 'membership_missing' });
+});
+
+test('platform domains reject partner-role memberships', () => {
+  const partnerRoleOnPlatform: TenantMembershipRecord[] = [
+    { tenantId: 'platform', email: 'intruder@example.com', role: 'partner_admin', status: 'active' },
+  ];
+  assert.deepEqual(resolveTenantAccess({
+    host: 'atolldesk.xyz', email: 'intruder@example.com',
+    emailVerified: true, domains, memberships: partnerRoleOnPlatform,
+  }), { allowed: false, reason: 'membership_missing' });
+});
+
 test('platform superuser can administer a verified partner workspace', () => {
   assert.deepEqual(resolveTenantAccess({
     host: 'reservationsandsales.atolldesk.xyz', email: 'abc@atolldesk.xyz',
