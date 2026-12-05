@@ -264,3 +264,45 @@ test('platform partner portfolio includes pending self-registered tenants for hu
   assert.doesNotMatch(dashboardRoute, /eq\(tenants\.status, 'active'\)/);
   assert.match(readFileSync(new URL('../src/components/PartnerPlatformModule.tsx', import.meta.url), 'utf8'), /partner\.status/);
 });
+
+test('platform-hosted workspace selector resolves tenant server-side and the default legacy boundary denies partner context', () => {
+  const repository = readFileSync(new URL('../src/db/tenantRepository.ts', import.meta.url), 'utf8');
+  const middleware = readFileSync(new URL('../src/middleware/tenantAccess.ts', import.meta.url), 'utf8');
+  const intake = readFileSync(new URL('../server.ts', import.meta.url), 'utf8');
+  assert.match(repository, /findTenantBySlug/);
+  assert.match(middleware, /X-Atoll-Workspace-Slug/i);
+  assert.match(middleware, /findTenantBySlug/);
+  assert.match(middleware, /resolveTenantSlugAccess/);
+  assert.match(intake, /req\.headers\['x-atoll-workspace-slug'\]/);
+  assert.match(intake, /req\.tenant\?\.type !== 'platform'/);
+  assert.match(intake, /requireTenantAccess/);
+  assert.match(intake, /api\/whatsapp\/msra-enquiries\/ingest/);
+});
+
+
+test('platform-hosted partner selector is resolved from a verified platform host and active database membership', () => {
+  const tenantAccess = readFileSync(new URL('../src/middleware/tenantAccess.ts', import.meta.url), 'utf8');
+  const tenantRepository = readFileSync(new URL('../src/db/tenantRepository.ts', import.meta.url), 'utf8');
+  assert.match(tenantRepository, /findTenantBySlug/);
+  assert.match(tenantAccess, /x-atoll-workspace-slug/i);
+  assert.match(tenantAccess, /findTenantBySlug/);
+  assert.match(tenantAccess, /resolveTenantSlugAccess/);
+  assert.match(tenantAccess, /isConfiguredPlatformHostname/);
+  assert.match(tenantAccess, /domain\.tenantType !== 'platform'/);
+});
+
+test('platform-hosted partner sessions are denied by the legacy shared-workspace API guard', () => {
+  assert.match(intake, /x-atoll-workspace-slug/i);
+  assert.match(intake, /Legacy shared-workspace APIs are disabled for platform-hosted partner sessions/);
+});
+
+test('partner workspace browser route propagates the slug only as an authorization lookup hint', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const partnerUi = readFileSync(new URL('../src/components/PartnerPlatformModule.tsx', import.meta.url), 'utf8');
+  const publicPage = readFileSync(new URL('../src/components/PublicLandingPage.tsx', import.meta.url), 'utf8');
+  assert.match(app, /getPartnerWorkspaceSlug\(window\.location\.pathname\)/);
+  assert.match(app, /workspaceHeaders\['X-Atoll-Workspace-Slug'\] = workspaceSlug/);
+  assert.match(partnerUi, /getPartnerWorkspaceSlug\(window\.location\.pathname\)/);
+  assert.match(partnerUi, /'X-Atoll-Workspace-Slug': workspaceSlug/);
+  assert.match(publicPage, /\/app\/partner\/reservationsandsales/);
+});

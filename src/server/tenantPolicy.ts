@@ -117,6 +117,55 @@ export function canUsePlatformSchemaBootstrapFallback(input: {
   return admins.has(email);
 }
 
+export interface TenantSlugAccessInput {
+  host: string;
+  configuredPlatformHosts: string | undefined;
+  workspaceSlug: string;
+  email: string;
+  emailVerified: boolean;
+  tenant: {
+    id: string;
+    slug: string;
+    tenantType: TenantType;
+    status: 'active' | 'suspended' | 'pending' | 'pending_setup';
+  } | null;
+  membership: TenantMembershipRecord | null;
+}
+
+/**
+ * Resolve a partner workspace selected from the platform host. The slug is
+ * only a lookup hint: access requires an exact platform host, active partner
+ * tenant, verified email and an active membership in that same tenant.
+ */
+const PARTNER_WORKSPACE_ROLES = new Set<TenantRole>(['partner_admin', 'sales', 'reservations', 'finance', 'auditor']);
+
+export function resolveTenantSlugAccess(input: TenantSlugAccessInput): TenantAccessResult {
+  if (!isConfiguredPlatformHostname(input.host, input.configuredPlatformHosts)) {
+    return { allowed: false, reason: 'invalid_host' };
+  }
+  const rawSlug = input.workspaceSlug.trim();
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(rawSlug)) {
+    return { allowed: false, reason: 'unknown_domain' };
+  }
+  if (!input.emailVerified) return { allowed: false, reason: 'email_unverified' };
+  const email = input.email.trim().toLowerCase();
+  if (!email || !input.tenant || input.tenant.slug !== rawSlug || input.tenant.tenantType !== 'partner') {
+    return { allowed: false, reason: 'unknown_domain' };
+  }
+  if (input.tenant.status !== 'active') return { allowed: false, reason: 'tenant_inactive' };
+  const membership = input.membership;
+  if (
+    !membership ||
+    membership.email.trim().toLowerCase() !== email ||
+    membership.tenantId !== input.tenant.id ||
+    !PARTNER_WORKSPACE_ROLES.has(membership.role)
+  ) {
+    return { allowed: false, reason: 'membership_missing' };
+  }
+  if (membership.status !== 'active') return { allowed: false, reason: 'membership_inactive' };
+  return { allowed: true, tenantId: input.tenant.id, role: membership.role, platformOverride: false };
+}
+
 export function resolveTenantAccess(input: TenantAccessInput): TenantAccessResult {
   const hostname = normalizeRequestHostname(input.host);
   if (!hostname) return { allowed: false, reason: 'invalid_host' };
