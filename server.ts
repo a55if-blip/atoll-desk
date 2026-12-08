@@ -255,7 +255,20 @@ async function startServer() {
     if (req.headers['x-atoll-workspace-slug'] !== undefined) {
       return res.status(403).json({ error: 'Legacy shared-workspace APIs are disabled for platform-hosted partner sessions.' });
     }
-    if (req.tenant?.type !== 'platform' && req.tenant) {
+    if (!req.tenant) {
+      const requestHostname = normalizeRequestHostname(String(req.headers.host || ''));
+      if (!requestHostname) return res.status(400).json({ error: 'Invalid workspace host.' });
+      if (isLocalhostApiBypassAllowed(requestHostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) {
+        return next();
+      }
+      return requireTenantAccess(req, res, () => {
+        if (req.tenant?.type !== 'platform') {
+          return res.status(403).json({ error: 'Only authenticated platform members can access legacy platform workspace APIs.' });
+        }
+        return blockPartnerLegacyWorkspace(req, res, next);
+      });
+    }
+    if (req.tenant.type !== 'platform') {
       return res.status(403).json({ error: 'Partner sessions cannot access legacy platform workspace APIs.' });
     }
     const hostname = normalizeRequestHostname(String(req.headers.host || ''));
