@@ -175,12 +175,14 @@ test('platform-hosted partner workspace requires exact platform host, active par
     workspaceSlug: 'reservationsandsales',
     email: 'ASIF@RESERVATIONSANDSALES.COM',
     emailVerified: true,
+    platformDomainVerified: true,
     tenant: { id: 'partner-a', slug: 'reservationsandsales', tenantType: 'partner' as const, status: 'active' as const },
     membership: { tenantId: 'partner-a', email: 'asif@reservationsandsales.com', role: 'partner_admin' as const, status: 'active' as const },
   };
   assert.deepEqual(resolveTenantSlugAccess(base), {
     allowed: true, tenantId: 'partner-a', role: 'partner_admin', platformOverride: false,
   });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, platformDomainVerified: false }), { allowed: false, reason: 'domain_unverified' });
   assert.deepEqual(resolveTenantSlugAccess({ ...base, host: 'evil.example' }), { allowed: false, reason: 'invalid_host' });
   assert.deepEqual(resolveTenantSlugAccess({ ...base, workspaceSlug: '../reservationsandsales' }), { allowed: false, reason: 'unknown_domain' });
   assert.deepEqual(resolveTenantSlugAccess({ ...base, workspaceSlug: 'other-partner' }), { allowed: false, reason: 'unknown_domain' });

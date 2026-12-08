@@ -89,6 +89,7 @@ export async function requireTenantAccess(req: AuthRequest, res: Response, next:
         workspaceSlug,
         email,
         emailVerified,
+        platformDomainVerified: domain.domainVerifiedAt !== null,
         tenant: tenant ? {
           id: tenant.id,
           slug: tenant.slug,
@@ -106,6 +107,9 @@ export async function requireTenantAccess(req: AuthRequest, res: Response, next:
         }
         if (access.reason === 'tenant_inactive') {
           return res.status(403).json({ error: 'This workspace is not active.' });
+        }
+        if (access.reason === 'domain_unverified') {
+          return res.status(403).json({ error: 'Platform workspace domain ownership has not been verified.' });
         }
         return res.status(404).json({ error: 'Partner workspace is not recognized.' });
       }
