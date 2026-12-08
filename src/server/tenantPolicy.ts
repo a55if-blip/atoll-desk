@@ -123,6 +123,7 @@ export interface TenantSlugAccessInput {
   workspaceSlug: string;
   email: string;
   emailVerified: boolean;
+  platformDomainVerified: boolean;
   tenant: {
     id: string;
     slug: string;
@@ -148,6 +149,7 @@ export function resolveTenantSlugAccess(input: TenantSlugAccessInput): TenantAcc
     return { allowed: false, reason: 'unknown_domain' };
   }
   if (!input.emailVerified) return { allowed: false, reason: 'email_unverified' };
+  if (!input.platformDomainVerified) return { allowed: false, reason: 'domain_unverified' };
   const email = input.email.trim().toLowerCase();
   if (!email || !input.tenant || input.tenant.slug !== rawSlug || input.tenant.tenantType !== 'partner') {
     return { allowed: false, reason: 'unknown_domain' };
