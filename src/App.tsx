@@ -70,7 +70,7 @@ import {
 import { Sidebar } from './components/Sidebar';
 import { AuditDrawer } from './components/AuditDrawer';
 import { PublicLandingPage } from './components/PublicLandingPage';
-import { resolveAtollDeskRoute } from './utils/publicRouting';
+import { getPartnerWorkspaceSlug, resolveAtollDeskRoute } from './utils/publicRouting';
 
 const OverviewModule = lazy(() => import('./components/OverviewModule').then((module) => ({ default: module.OverviewModule })));
 const ResortsRatesModule = lazy(() => import('./components/ResortsRatesModule').then((module) => ({ default: module.ResortsRatesModule })));
@@ -86,6 +86,7 @@ const AccountingModule = lazy(() => import('./components/AccountingModule').then
 const TreasuryAnalyticsModule = lazy(() => import('./components/TreasuryAnalyticsModule').then((module) => ({ default: module.TreasuryAnalyticsModule })));
 const PartnerPlatformModule = lazy(() => import('./components/PartnerPlatformModule').then((module) => ({ default: module.PartnerPlatformModule })));
 const ReleaseReadinessModule = lazy(() => import('./components/ReleaseReadinessModule').then((module) => ({ default: module.ReleaseReadinessModule })));
+const MarketIntelligenceModule = lazy(() => import('./components/MarketIntelligenceModule').then((module) => ({ default: module.MarketIntelligenceModule })));
 
 const MODULE_TITLES: Record<ModuleId, string> = {
   overview: 'Overview & Rollout',
@@ -102,6 +103,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   treasury: 'Treasury, Wallets & Analytics',
   partner_platform: 'Partner & Platform Dashboards',
   readiness: 'Release Readiness',
+  market_intelligence: 'Market Intelligence · Ministry Property Intelligence',
 };
 
 function nowStamp(): string {
@@ -216,6 +218,7 @@ function getColdStartBackoffMs(attempt: number, retryAfterHeader?: string | null
 
 export default function App() {
   const { user, loading: authLoading, signInWithGoogle, signInWithEmail, sendPasswordReset, signOutUser, getIdToken, authError } = useAuth();
+  const partnerWorkspaceSlug = getPartnerWorkspaceSlug(window.location.pathname);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
@@ -257,14 +260,23 @@ export default function App() {
           setWorkspaceAccessError('Your sign-in session could not be verified. Please sign in again.');
           return;
         }
+        const workspaceHeaders: Record<string, string> = { Authorization: `Bearer ${token}` };
+        if (partnerWorkspaceSlug) workspaceHeaders['X-Atoll-Workspace-Slug'] = partnerWorkspaceSlug;
         const response = await fetch('/api/tenant/context', {
-          headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+          headers: workspaceHeaders, cache: 'no-store',
         });
         if (cancelled) return;
         const contentType = response.headers.get('content-type') || '';
         if (!contentType.toLowerCase().includes('application/json')) {
+          if (partnerWorkspaceSlug) {
+            setPartnerWorkspace(false);
+            setPlatformAdmin(false);
+            setPartnerOnboardingOnly(false);
+            setWorkspaceAccessError('The partner workspace service is unavailable. Please retry when the connection is restored.');
+            return;
+          }
           // Static hosting may return the SPA shell for unknown /api paths.
-          // Treat that as the legacy platform host, not a failed tenant login.
+          // Only the non-partner platform entry may use legacy compatibility.
           setPartnerWorkspace(false);
           setPlatformAdmin(false);
           setPartnerOnboardingOnly(false);
@@ -280,6 +292,13 @@ export default function App() {
           if (data.tenant?.type === 'partner') setActiveModule('partner_platform');
         } else {
           const data = await response.json().catch(() => ({}));
+          if (partnerWorkspaceSlug) {
+            setPartnerWorkspace(false);
+            setPlatformAdmin(false);
+            setPartnerOnboardingOnly(false);
+            setWorkspaceAccessError(data.error || 'You are not authorized for this partner workspace.');
+            return;
+          }
           const onboardingResponse = await fetch('/api/partners/onboarding', {
             headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
           });
@@ -313,7 +332,7 @@ export default function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [user, getIdToken]);
+  }, [user, getIdToken, partnerWorkspaceSlug]);
 
   // Persistent Property Media & Cross-Module Handoff State
   const [propertyMedia, setPropertyMedia] = useState<PropertyMediaItem[]>([]);
@@ -459,6 +478,7 @@ export default function App() {
         const headers = new Headers(init?.headers);
         headers.set('Accept', 'application/json');
         headers.set('Authorization', `Bearer ${token}`);
+        if (partnerWorkspaceSlug) headers.set('X-Atoll-Workspace-Slug', partnerWorkspaceSlug);
         headers.set('X-Requested-With', 'XMLHttpRequest');
         if (init?.body && !headers.has('Content-Type')) {
           headers.set('Content-Type', 'application/json');
@@ -589,11 +609,11 @@ export default function App() {
         true
       );
     },
-    [getIdToken]
+    [getIdToken, partnerWorkspaceSlug]
   );
 
   const refreshFinanceState = useCallback(async () => {
-    if (!user) return;
+    if (!user || partnerWorkspaceSlug) return;
     try {
       const res = await financeFetch('/api/finance/state');
       const data = await res.json();
@@ -603,12 +623,13 @@ export default function App() {
         setBannerNotice(err.message);
       }
     }
-  }, [applyFinanceState, financeFetch, user]);
+  }, [applyFinanceState, financeFetch, partnerWorkspaceSlug, user]);
 
   useEffect(() => {
+    if (partnerWorkspaceSlug) return;
     refreshPropertyMedia();
     refreshPropertyVideos();
-  }, [refreshPropertyMedia, refreshPropertyVideos]);
+  }, [partnerWorkspaceSlug, refreshPropertyMedia, refreshPropertyVideos]);
 
   useEffect(() => {
     if (user) {
@@ -621,7 +642,7 @@ export default function App() {
     let active = true;
     Promise.all([
       loadMaldivesCatalog(),
-      user
+      user && !partnerWorkspaceSlug
         ? getIdToken()
             .then((token) => {
               if (!token) return [] as InterceptedLead[];
@@ -632,7 +653,7 @@ export default function App() {
               return [] as InterceptedLead[];
             })
         : Promise.resolve([] as InterceptedLead[]),
-      user
+      user && !partnerWorkspaceSlug
         ? getIdToken()
             .then((token) => token ? loadExtractedPlaybook(token) : ({ direct_chats_scanned: 0, messages_scanned: 0, top_greetings: [], top_followups: [], top_closings: [] } as ExtractedPlaybookJson))
             .catch((error) => {
@@ -659,7 +680,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [getIdToken, authLoading, user]);
+  }, [getIdToken, authLoading, partnerWorkspaceSlug, user]);
 
   const pushAudit = (
     actor: string,
@@ -678,7 +699,7 @@ export default function App() {
       },
       ...prev,
     ]);
-    if (user) {
+    if (user && !partnerWorkspaceSlug) {
       void financeFetch('/api/finance/audit', {
         method: 'POST',
         body: JSON.stringify({ actor, domain, action, detail }),
@@ -1922,6 +1943,7 @@ export default function App() {
           {activeModule === 'partner_platform' && <PartnerPlatformModule getIdToken={getIdToken} />}
 
           {activeModule === 'readiness' && <ReleaseReadinessModule getIdToken={getIdToken} />}
+          {activeModule === 'market_intelligence' && (platformAdmin ? <MarketIntelligenceModule getIdToken={getIdToken} /> : <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">Market Intelligence is restricted to Atoll Desk platform administrators.</div>)}
 
           {activeModule === 'treasury' && (
             <TreasuryAnalyticsModule

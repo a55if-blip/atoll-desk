@@ -10,6 +10,7 @@ import { requireTenantAccess } from './src/middleware/tenantAccess.ts';
 import { registerTenantDashboardRoutes } from './src/server/tenantDashboardRoutes.ts';
 import { registerPartnerRegistrationRoutes } from './src/server/partnerRegistrationRoutes.ts';
 import { registerMinistryCatalogAdminRoute } from './src/server/ministryCatalogAdminRoute.ts';
+import { registerMarketIntelligenceRoute } from './src/server/marketIntelligenceRoute.ts';
 import { registerTimelinesAiWebhook } from './src/server/timelinesAiWebhook.ts';
 import { and, eq } from 'drizzle-orm';
 import { db, pool } from './src/db/index.ts';
@@ -251,6 +252,25 @@ async function startServer() {
   // platform host; the dedicated partner intake route has its own tenant gate.
   const blockPartnerLegacyWorkspace = async (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
     if (req.originalUrl.split('?')[0] === '/api/whatsapp/msra-enquiries/ingest') return next();
+    if (req.headers['x-atoll-workspace-slug'] !== undefined) {
+      return res.status(403).json({ error: 'Legacy shared-workspace APIs are disabled for platform-hosted partner sessions.' });
+    }
+    if (!req.tenant) {
+      const requestHostname = normalizeRequestHostname(String(req.headers.host || ''));
+      if (!requestHostname) return res.status(400).json({ error: 'Invalid workspace host.' });
+      if (isLocalhostApiBypassAllowed(requestHostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) {
+        return next();
+      }
+      return requireTenantAccess(req, res, () => {
+        if (req.tenant?.type !== 'platform') {
+          return res.status(403).json({ error: 'Only authenticated platform members can access legacy platform workspace APIs.' });
+        }
+        return blockPartnerLegacyWorkspace(req, res, next);
+      });
+    }
+    if (req.tenant.type !== 'platform') {
+      return res.status(403).json({ error: 'Partner sessions cannot access legacy platform workspace APIs.' });
+    }
     const hostname = normalizeRequestHostname(String(req.headers.host || ''));
     if (!hostname) return res.status(400).json({ error: 'Invalid workspace host.' });
     if (isLocalhostApiBypassAllowed(hostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) return next();
@@ -305,6 +325,7 @@ async function startServer() {
   registerPartnerRegistrationRoutes(app);
   registerTimelinesAiWebhook(app);
   registerMinistryCatalogAdminRoute(app);
+  registerMarketIntelligenceRoute(app);
 
   // Default-deny tenant boundary for every legacy API route. New partner
   // endpoints must be explicitly tenant-scoped and registered above this
@@ -314,10 +335,30 @@ async function startServer() {
     const path = req.originalUrl.split('?')[0];
     const hostname = normalizeRequestHostname(String(req.headers.host || ''));
     if (isLocalhostApiBypassAllowed(hostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) return next();
-    if (path === '/api/me' || path === '/api/tenant/context' || path === '/api/tenant/properties' || path === '/api/finance/health') {
+    // These routes enforce their own Firebase and tenant authorization, or are
+    // deliberately public availability/media reads. Partner lead ingestion is
+    // separately protected by requireTenantAccess on the route itself.
+    if (
+      path === '/api/me' ||
+      path === '/api/tenant/context' ||
+      path === '/api/tenant/properties' ||
+      path === '/api/finance/health' ||
+      path === '/api/properties/media' ||
+      path === '/api/properties/videos' ||
+      path.startsWith('/api/media/video-file/') ||
+      path === '/api/whatsapp/msra-enquiries/ingest'
+    ) {
       return next();
     }
-    return blockPartnerLegacyWorkspace(req, res, next);
+    // Every legacy workspace API now requires a verified identity and a
+    // platform-tenant membership. A platform-hosted partner selector resolves
+    // to a partner tenant and is denied before any legacy handler can run.
+    return requireAuth(req, res, () => requireTenantAccess(req, res, () => {
+      if (req.tenant?.type !== 'platform') {
+        return res.status(403).json({ error: 'Legacy shared-workspace APIs are disabled for partner workspaces.' });
+      }
+      return blockPartnerLegacyWorkspace(req, res, next);
+    }));
   });
 
   // Authenticated profile sync
