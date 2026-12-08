@@ -11,7 +11,7 @@ export interface BaselineTable {
 
 export function extractBaselineSchema(sql: string): BaselineTable[] {
   const tables: BaselineTable[] = [];
-  const pattern = /CREATE TABLE "([^"]+)" \(([\s\S]*?)\);/g;
+  const pattern = /CREATE TABLE(?: IF NOT EXISTS)? "([^"]+)" \(([\s\S]*?)\);/g;
   for (const match of sql.matchAll(pattern)) {
     const columns = [...match[2].split('\n')]
       .map((line) => line.match(/^\s*"([^"]+)"\s+/)?.[1])

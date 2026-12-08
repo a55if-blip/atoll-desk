@@ -37,6 +37,7 @@ const workspaceGroups = [
     description: 'Property knowledge, guest requests, availability and acquisition.',
     modules: [
       ['Resorts & rates', 'resorts'],
+      ['Market Intelligence', 'market_intelligence'],
       ['Property gallery & studio', 'media_studio'],
       ['Atoll map & 3D villa', 'spatial_atlas'],
       ['Availability & stop-sale', 'availability'],
@@ -63,6 +64,7 @@ export function PublicLandingPage() {
   const selectedFeature = featureAreas.find((feature) => feature.id === activeFeature) ?? featureAreas[0];
   const FeatureIcon = selectedFeature.icon;
   const goToWorkspace = () => { window.location.href = '/app'; };
+  const goToPartnerWorkspace = () => { window.location.href = '/app/partner/reservationsandsales'; };
   const showFeature = (id: string) => {
     setActiveFeature(id);
     setMobileMenuOpen(false);
@@ -85,6 +87,9 @@ export function PublicLandingPage() {
             <a className="transition hover:text-white" href="#principles">Our principles</a>
           </nav>
           <div className="flex items-center gap-2">
+          <button onClick={goToPartnerWorkspace} className="hidden items-center gap-2 rounded-full border border-white/20 px-3 py-2.5 text-sm font-semibold text-teal-100 transition hover:border-teal-200/60 hover:bg-white/5 sm:inline-flex">
+            Partner login <ArrowUpRight size={15}/>
+          </button>
           <button onClick={goToWorkspace} className="inline-flex items-center gap-2 rounded-full border border-teal-200/40 bg-teal-300 px-4 py-2.5 text-sm font-semibold text-[#08242b] transition hover:bg-teal-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-200">
             <span className="sm:hidden">Sign in</span><span className="hidden sm:inline">Workspace login</span> <ArrowUpRight size={16}/>
           </button>
@@ -122,6 +127,8 @@ export function PublicLandingPage() {
               <div className="mt-10 flex flex-col gap-3 sm:flex-row">
                 <a href="#platform" className="inline-flex items-center justify-center gap-2 rounded-full bg-teal-300 px-6 py-3.5 text-sm font-semibold text-[#08242b] transition hover:bg-teal-200">Explore the platform <ArrowRight size={17}/></a>
                 <button onClick={goToWorkspace} className="inline-flex items-center justify-center gap-2 rounded-full border border-white/20 px-6 py-3.5 text-sm font-semibold text-white transition hover:border-white/50 hover:bg-white/5">Team workspace <ArrowUpRight size={16}/></button>
+                <button onClick={goToPartnerWorkspace} className="inline-flex items-center justify-center gap-2 rounded-full border border-teal-200/30 px-6 py-3.5 text-sm font-semibold text-teal-100 transition hover:border-teal-200/70 hover:bg-teal-200/5">Reservations &amp; Sales login <ArrowUpRight size={16}/></button>
+                <a href="/app?module=partner_platform" className="inline-flex items-center justify-center gap-2 rounded-full border border-teal-200/30 px-6 py-3.5 text-sm font-semibold text-teal-100 transition hover:border-teal-200/70 hover:bg-teal-200/5">Register as a partner <ArrowUpRight size={16}/></a>
               </div>
               <div className="mt-14 flex flex-wrap items-center gap-x-7 gap-y-3 border-t border-white/10 pt-6 text-xs text-slate-400">
                 <span className="inline-flex items-center gap-2"><Check size={14} className="text-teal-300"/> Human-supervised service</span>

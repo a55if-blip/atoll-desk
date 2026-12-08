@@ -528,9 +528,10 @@ export const tenants = pgTable('tenants', {
   displayName: text('display_name').notNull(),
   tenantType: text('tenant_type').notNull(),
   status: text('status').notNull().default('active'),
+  registeredByUid: text('registered_by_uid'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({ registeredByUidUniq: uniqueIndex('tenants_registered_by_uid_uniq').on(table.registeredByUid).where(sql`${table.registeredByUid} IS NOT NULL`) }));
 
 export const tenantDomains = pgTable('tenant_domains', {
   id: text('id').primaryKey(),

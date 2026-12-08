@@ -6,6 +6,7 @@ import {
   normalizeRequestHostname,
   resolveTenantRequestHostname,
   resolveTenantAccess,
+  resolveTenantSlugAccess,
   type TenantAccessResult,
   type TenantDomainRecord,
   type TenantMembershipRecord,
@@ -56,6 +57,26 @@ test('partner admin is denied on a different partner domain', () => {
   assert.deepEqual(resolveTenantAccess({
     host: 'other.atolldesk.xyz', email: 'asif@reservationsandsales.com',
     emailVerified: true, domains, memberships,
+  }), { allowed: false, reason: 'membership_missing' });
+});
+
+test('platform override requires a platform-tenant membership, not a partner-scoped role string', () => {
+  const partnerScopedPlatformRole: TenantMembershipRecord[] = [
+    { tenantId: 'partner-a', email: 'intruder@example.com', role: 'platform_superuser', status: 'active' },
+  ];
+  assert.deepEqual(resolveTenantAccess({
+    host: 'reservationsandsales.com', email: 'intruder@example.com',
+    emailVerified: true, domains, memberships: partnerScopedPlatformRole,
+  }), { allowed: false, reason: 'membership_missing' });
+});
+
+test('platform domains reject partner-role memberships', () => {
+  const partnerRoleOnPlatform: TenantMembershipRecord[] = [
+    { tenantId: 'platform', email: 'intruder@example.com', role: 'partner_admin', status: 'active' },
+  ];
+  assert.deepEqual(resolveTenantAccess({
+    host: 'atolldesk.xyz', email: 'intruder@example.com',
+    emailVerified: true, domains, memberships: partnerRoleOnPlatform,
   }), { allowed: false, reason: 'membership_missing' });
 });
 
@@ -133,4 +154,46 @@ test('production localhost API bypass is opt-in and never accepts arbitrary .loc
   assert.equal(isLocalhostApiBypassAllowed('localhost', 'test', undefined), true);
   assert.equal(isLocalhostApiBypassAllowed('evil.localhost', 'production', 'true'), false);
   assert.equal(isLocalhostApiBypassAllowed('partner.example', 'development', 'true'), false);
+});
+
+
+test('pending_setup partner tenants remain inaccessible even with a verified hostname and admin membership', () => {
+  const result = resolveTenantAccess({
+    host: 'new-partner.atolldesk.xyz',
+    email: 'owner@new-partner.mv',
+    emailVerified: true,
+    domains: [{ hostname: 'new-partner.atolldesk.xyz', tenantId: 'tenant-new', tenantStatus: 'pending_setup', tenantType: 'partner', domainVerified: false }],
+    memberships: [{ tenantId: 'tenant-new', email: 'owner@new-partner.mv', role: 'partner_admin', status: 'active' }],
+  });
+  assert.deepEqual(result, { allowed: false, reason: 'tenant_inactive' });
+});
+
+test('platform-hosted partner workspace requires exact platform host, active partner tenant and active same-email membership', () => {
+  const base = {
+    host: 'atolldesk.xyz',
+    configuredPlatformHosts: 'atolldesk.xyz,app.atolldesk.xyz',
+    workspaceSlug: 'reservationsandsales',
+    email: 'ASIF@RESERVATIONSANDSALES.COM',
+    emailVerified: true,
+    platformDomainVerified: true,
+    tenant: { id: 'partner-a', slug: 'reservationsandsales', tenantType: 'partner' as const, status: 'active' as const },
+    membership: { tenantId: 'partner-a', email: 'asif@reservationsandsales.com', role: 'partner_admin' as const, status: 'active' as const },
+  };
+  assert.deepEqual(resolveTenantSlugAccess(base), {
+    allowed: true, tenantId: 'partner-a', role: 'partner_admin', platformOverride: false,
+  });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, platformDomainVerified: false }), { allowed: false, reason: 'domain_unverified' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, host: 'evil.example' }), { allowed: false, reason: 'invalid_host' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, workspaceSlug: '../reservationsandsales' }), { allowed: false, reason: 'unknown_domain' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, workspaceSlug: 'other-partner' }), { allowed: false, reason: 'unknown_domain' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, emailVerified: false }), { allowed: false, reason: 'email_unverified' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, membership: { ...base.membership, email: 'someone@example.com' } }), { allowed: false, reason: 'membership_missing' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, membership: { ...base.membership, status: 'invited' } }), { allowed: false, reason: 'membership_inactive' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, membership: { ...base.membership, status: 'suspended' } }), { allowed: false, reason: 'membership_inactive' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, membership: { ...base.membership, tenantId: 'partner-b' } }), { allowed: false, reason: 'membership_missing' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, tenant: { ...base.tenant, status: 'suspended' } }), { allowed: false, reason: 'tenant_inactive' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, tenant: { ...base.tenant, tenantType: 'platform' } }), { allowed: false, reason: 'unknown_domain' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, membership: { ...base.membership, role: 'platform_superuser' } }), { allowed: false, reason: 'membership_missing' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, membership: { ...base.membership, role: 'unknown_role' as typeof base.membership.role } }), { allowed: false, reason: 'membership_missing' });
+  assert.deepEqual(resolveTenantSlugAccess({ ...base, workspaceSlug: 'ReservationsAndSales' }), { allowed: false, reason: 'unknown_domain' });
 });

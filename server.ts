@@ -8,7 +8,9 @@ import { getGeminiClient } from './src/server/geminiClient.ts';
 import { type AuthRequest, requireAnyRole, requireAuth } from './src/middleware/auth.ts';
 import { requireTenantAccess } from './src/middleware/tenantAccess.ts';
 import { registerTenantDashboardRoutes } from './src/server/tenantDashboardRoutes.ts';
+import { registerPartnerRegistrationRoutes } from './src/server/partnerRegistrationRoutes.ts';
 import { registerMinistryCatalogAdminRoute } from './src/server/ministryCatalogAdminRoute.ts';
+import { registerMarketIntelligenceRoute } from './src/server/marketIntelligenceRoute.ts';
 import { registerTimelinesAiWebhook } from './src/server/timelinesAiWebhook.ts';
 import { and, eq } from 'drizzle-orm';
 import { db, pool } from './src/db/index.ts';
@@ -83,7 +85,7 @@ import { isPhoneCountryConsistent, normalizeEmailForMatch, normalizePhoneForMatc
 import { syncMinistryCatalog } from './src/server/ministryCatalogSync.ts';
 import { buildReadinessChecks } from './src/server/readiness.ts';
 import { seedStagingTenantFixtures } from './src/server/stagingFixtures.ts';
-import { runProductionRecoveryExportOnStart } from './src/server/recoveryExport.ts';
+import { runProductionRecoveryExportOnStart, runProductionRecoveryRestoreVerification } from './src/server/recoveryExport.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -209,6 +211,26 @@ function formatGeminiError(error: any): { status: number; message: string } {
 }
 
 async function startServer() {
+  if (process.env.CLOUD_RUN_JOB === 'atoll-desk-recovery-restore-verify') {
+    if (process.env.ATOLL_RECOVERY_RESTORE_VERIFY !== 'true') {
+      throw new Error('Recovery restore job requires its explicit execution flag.');
+    }
+    await runProductionRecoveryRestoreVerification();
+    await pool.end();
+    return;
+  }
+
+  // The dedicated Cloud Run Job runs the one-shot exporter and exits; it never
+  // initializes HTTP routes or serves customer traffic.
+  if (process.env.CLOUD_RUN_JOB === 'atoll-desk-recovery-export') {
+    if (process.env.ATOLL_RECOVERY_EXPORT_ON_START !== 'true') {
+      throw new Error('Recovery job requires its explicit execution flag.');
+    }
+    await runProductionRecoveryExportOnStart();
+    await pool.end();
+    return;
+  }
+
   if (isPersistenceRequired() && !isDatabaseConfigured()) {
     throw new Error('Production requires an explicit PostgreSQL target. Set DATABASE_URL or Cloud SQL connection settings; refusing to start with an implicit local fallback.');
   }
@@ -230,6 +252,25 @@ async function startServer() {
   // platform host; the dedicated partner intake route has its own tenant gate.
   const blockPartnerLegacyWorkspace = async (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
     if (req.originalUrl.split('?')[0] === '/api/whatsapp/msra-enquiries/ingest') return next();
+    if (req.headers['x-atoll-workspace-slug'] !== undefined) {
+      return res.status(403).json({ error: 'Legacy shared-workspace APIs are disabled for platform-hosted partner sessions.' });
+    }
+    if (!req.tenant) {
+      const requestHostname = normalizeRequestHostname(String(req.headers.host || ''));
+      if (!requestHostname) return res.status(400).json({ error: 'Invalid workspace host.' });
+      if (isLocalhostApiBypassAllowed(requestHostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) {
+        return next();
+      }
+      return requireTenantAccess(req, res, () => {
+        if (req.tenant?.type !== 'platform') {
+          return res.status(403).json({ error: 'Only authenticated platform members can access legacy platform workspace APIs.' });
+        }
+        return blockPartnerLegacyWorkspace(req, res, next);
+      });
+    }
+    if (req.tenant.type !== 'platform') {
+      return res.status(403).json({ error: 'Partner sessions cannot access legacy platform workspace APIs.' });
+    }
     const hostname = normalizeRequestHostname(String(req.headers.host || ''));
     if (!hostname) return res.status(400).json({ error: 'Invalid workspace host.' });
     if (isLocalhostApiBypassAllowed(hostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) return next();
@@ -281,8 +322,10 @@ async function startServer() {
   });
 
   registerTenantDashboardRoutes(app);
+  registerPartnerRegistrationRoutes(app);
   registerTimelinesAiWebhook(app);
   registerMinistryCatalogAdminRoute(app);
+  registerMarketIntelligenceRoute(app);
 
   // Default-deny tenant boundary for every legacy API route. New partner
   // endpoints must be explicitly tenant-scoped and registered above this
@@ -292,10 +335,30 @@ async function startServer() {
     const path = req.originalUrl.split('?')[0];
     const hostname = normalizeRequestHostname(String(req.headers.host || ''));
     if (isLocalhostApiBypassAllowed(hostname, process.env.NODE_ENV, process.env.ATOLL_ALLOW_LOCALHOST_API)) return next();
-    if (path === '/api/me' || path === '/api/tenant/context' || path === '/api/tenant/properties' || path === '/api/finance/health') {
+    // These routes enforce their own Firebase and tenant authorization, or are
+    // deliberately public availability/media reads. Partner lead ingestion is
+    // separately protected by requireTenantAccess on the route itself.
+    if (
+      path === '/api/me' ||
+      path === '/api/tenant/context' ||
+      path === '/api/tenant/properties' ||
+      path === '/api/finance/health' ||
+      path === '/api/properties/media' ||
+      path === '/api/properties/videos' ||
+      path.startsWith('/api/media/video-file/') ||
+      path === '/api/whatsapp/msra-enquiries/ingest'
+    ) {
       return next();
     }
-    return blockPartnerLegacyWorkspace(req, res, next);
+    // Every legacy workspace API now requires a verified identity and a
+    // platform-tenant membership. A platform-hosted partner selector resolves
+    // to a partner tenant and is denied before any legacy handler can run.
+    return requireAuth(req, res, () => requireTenantAccess(req, res, () => {
+      if (req.tenant?.type !== 'platform') {
+        return res.status(403).json({ error: 'Legacy shared-workspace APIs are disabled for partner workspaces.' });
+      }
+      return blockPartnerLegacyWorkspace(req, res, next);
+    }));
   });
 
   // Authenticated profile sync

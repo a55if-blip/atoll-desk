@@ -81,8 +81,19 @@ const RECOVERY_EVIDENCE: ReadinessEnvironment = {
   ATOLL_RECOVERY_MANIFEST_GENERATION: '1796202067231086',
   ATOLL_RECOVERY_ARCHIVE_ENTRIES: '97',
   ATOLL_RECOVERY_RESTORED_TABLE_COUNT: '18',
-  ATOLL_RECOVERY_VERIFICATION_METHOD: 'cloud-build-postgres18-restore',
+  ATOLL_RECOVERY_VERIFICATION_METHOD: 'cloud-run-job-postgres18-restore',
   ATOLL_RECOVERY_MAX_AGE_HOURS: '24',
+  ATOLL_RECOVERY_ENVIRONMENT: 'production',
+  ATOLL_RECOVERY_OBJECT_BUCKET: 'private-atoll-recovery',
+  ATOLL_RECOVERY_OBJECT_NAME: 'atoll-desk/production/2026-12-02/database.dump',
+  ATOLL_RECOVERY_OBJECT_SIZE_BYTES: '4096',
+  ATOLL_RECOVERY_ENGINE_MAJOR_VERSION: '18',
+  ATOLL_RECOVERY_SCHEMA_FINGERPRINT: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  ATOLL_RECOVERY_RESTORE_SCHEMA_FINGERPRINT: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  ATOLL_RECOVERY_RESTORE_RESULT: 'succeeded',
+  ATOLL_RECOVERY_RESTORE_ISOLATED: 'true',
+  ATOLL_RECOVERY_RESTORE_TARGET_ENVIRONMENT: 'isolated',
+  ATOLL_RECOVERY_RESTORE_ENGINE_MAJOR_VERSION: '18',
 };
 const IDENTITY_EVIDENCE: ReadinessEnvironment = {
   ATOLL_STAGING_FIREBASE_PROJECT_ID: 'dddd-ace72',
@@ -120,6 +131,21 @@ test('production recovery readiness requires a fresh checksum-matched PostgreSQL
   assert.match(recovery?.detail || '', /restored into an isolated PostgreSQL 18 database/);
   assert.match(recovery?.detail || '', /Developer edition/);
   assert.equal(JSON.stringify(recovery).includes(RECOVERY_HASH), false);
+});
+
+test('production recovery readiness requires explicit environment and engine identity fields', () => {
+  const missingEnvironment = { ...RECOVERY_EVIDENCE };
+  delete missingEnvironment.ATOLL_RECOVERY_ENVIRONMENT;
+  const missing = buildReadinessChecks({ tables: new Set(), env: missingEnvironment, databaseOk: true, nowMs: EVIDENCE_NOW });
+  assert.equal(missing.find((item) => item.id === 'production-recovery')?.status, 'not_configured');
+
+  const wrongEnvironment = buildReadinessChecks({
+    tables: new Set(),
+    env: { ...RECOVERY_EVIDENCE, ATOLL_RECOVERY_ENVIRONMENT: 'staging' },
+    databaseOk: true,
+    nowMs: EVIDENCE_NOW,
+  });
+  assert.equal(wrongEnvironment.find((item) => item.id === 'production-recovery')?.status, 'blocked');
 });
 
 test('production recovery readiness blocks mismatched hashes and stale restore evidence', () => {

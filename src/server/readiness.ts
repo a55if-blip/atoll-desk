@@ -1,3 +1,5 @@
+import { validateRecoveryAttestation } from './recoveryIntegrity.ts';
+
 export type ReadinessStatus = 'passed' | 'blocked' | 'needs_owner' | 'not_configured' | 'warning';
 export type ReadinessCategory = 'platform' | 'security' | 'integrations' | 'commercial' | 'advertising';
 
@@ -82,6 +84,17 @@ function evaluateProductionRecovery(env: ReadinessEnvironment, nowMs: number): P
     'ATOLL_RECOVERY_ARCHIVE_ENTRIES',
     'ATOLL_RECOVERY_RESTORED_TABLE_COUNT',
     'ATOLL_RECOVERY_VERIFICATION_METHOD',
+    'ATOLL_RECOVERY_OBJECT_BUCKET',
+    'ATOLL_RECOVERY_OBJECT_NAME',
+    'ATOLL_RECOVERY_OBJECT_SIZE_BYTES',
+    'ATOLL_RECOVERY_ENVIRONMENT',
+    'ATOLL_RECOVERY_ENGINE_MAJOR_VERSION',
+    'ATOLL_RECOVERY_RESTORE_ENGINE_MAJOR_VERSION',
+    'ATOLL_RECOVERY_RESTORE_TARGET_ENVIRONMENT',
+    'ATOLL_RECOVERY_SCHEMA_FINGERPRINT',
+    'ATOLL_RECOVERY_RESTORE_SCHEMA_FINGERPRINT',
+    'ATOLL_RECOVERY_RESTORE_RESULT',
+    'ATOLL_RECOVERY_RESTORE_ISOLATED',
   ];
   if (!hasAll(env, required)) {
     return {
@@ -92,36 +105,58 @@ function evaluateProductionRecovery(env: ReadinessEnvironment, nowMs: number): P
   }
 
   const maxAgeHours = Number(env.ATOLL_RECOVERY_MAX_AGE_HOURS || '24');
-  const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
-  const backupAt = Date.parse(env.ATOLL_RECOVERY_VERIFIED_AT || '');
-  const restoreAt = Date.parse(env.ATOLL_RECOVERY_RESTORE_VERIFIED_AT || '');
+  const attestation = {
+    version: 1,
+    environment: env.ATOLL_RECOVERY_ENVIRONMENT,
+    capturedAt: env.ATOLL_RECOVERY_VERIFIED_AT,
+    source: {
+      bucket: env.ATOLL_RECOVERY_OBJECT_BUCKET,
+      objectName: env.ATOLL_RECOVERY_OBJECT_NAME,
+      generation: env.ATOLL_RECOVERY_VERIFIED_GENERATION,
+      sizeBytes: Number(env.ATOLL_RECOVERY_OBJECT_SIZE_BYTES),
+      sha256: env.ATOLL_RECOVERY_VERIFIED_SHA256,
+    },
+    schema: {
+      engine: 'PostgreSQL',
+      majorVersion: Number(env.ATOLL_RECOVERY_ENGINE_MAJOR_VERSION),
+      fingerprint: env.ATOLL_RECOVERY_SCHEMA_FINGERPRINT,
+    },
+    restore: {
+      status: env.ATOLL_RECOVERY_RESTORE_RESULT,
+      verifiedAt: env.ATOLL_RECOVERY_RESTORE_VERIFIED_AT,
+      isolated: env.ATOLL_RECOVERY_RESTORE_ISOLATED === 'true',
+      targetEnvironment: env.ATOLL_RECOVERY_RESTORE_TARGET_ENVIRONMENT,
+      engine: 'PostgreSQL',
+      majorVersion: Number(env.ATOLL_RECOVERY_RESTORE_ENGINE_MAJOR_VERSION),
+      schemaFingerprint: env.ATOLL_RECOVERY_RESTORE_SCHEMA_FINGERPRINT,
+      publicTableCount: Number(env.ATOLL_RECOVERY_RESTORED_TABLE_COUNT),
+    },
+  };
+  const validation = validateRecoveryAttestation(attestation, {
+    nowMs,
+    maxAgeMs: maxAgeHours * 60 * 60 * 1000,
+  });
   const backupHash = (env.ATOLL_RECOVERY_VERIFIED_SHA256 || '').toLowerCase();
   const restoreHash = (env.ATOLL_RECOVERY_RESTORE_VERIFIED_SHA256 || '').toLowerCase();
+  const archiveEntries = Number(env.ATOLL_RECOVERY_ARCHIVE_ENTRIES);
   const generationsValid = POSITIVE_INTEGER.test(env.ATOLL_RECOVERY_VERIFIED_GENERATION || '')
     && POSITIVE_INTEGER.test(env.ATOLL_RECOVERY_MANIFEST_GENERATION || '');
-  const archiveEntries = Number(env.ATOLL_RECOVERY_ARCHIVE_ENTRIES);
-  const restoredTables = Number(env.ATOLL_RECOVERY_RESTORED_TABLE_COUNT);
+  const methodValid = ['authorized-mac-postgres18-restore', 'cloud-build-postgres18-restore', 'cloud-run-job-postgres18-restore']
+    .includes(env.ATOLL_RECOVERY_VERIFICATION_METHOD || '');
   const verified = Number.isFinite(maxAgeHours)
     && maxAgeHours > 0
     && maxAgeHours <= 168
-    && Number.isFinite(backupAt)
-    && Number.isFinite(restoreAt)
-    && backupAt <= restoreAt
-    && backupAt <= nowMs + MAX_CLOCK_SKEW_MS
-    && restoreAt <= nowMs + MAX_CLOCK_SKEW_MS
-    && nowMs - backupAt <= maxAgeMs
-    && nowMs - restoreAt <= maxAgeMs
+    && validation.valid
     && SHA256_HEX.test(backupHash)
     && backupHash === restoreHash
     && generationsValid
     && Number.isInteger(archiveEntries) && archiveEntries > 0
-    && Number.isInteger(restoredTables) && restoredTables > 0
-    && ['authorized-mac-postgres18-restore', 'cloud-build-postgres18-restore'].includes(env.ATOLL_RECOVERY_VERIFICATION_METHOD || '');
+    && methodValid;
 
   return verified
     ? {
         status: 'passed',
-        detail: 'A private PostgreSQL logical archive is generation-pinned, SHA-256 verified and successfully restored into an isolated PostgreSQL 18 database. The restore contained ' + restoredTables + ' public tables. Managed Cloud SQL point-in-time recovery is not available on the current Developer edition.',
+        detail: 'A private PostgreSQL logical archive is generation-pinned, SHA-256 verified and successfully restored into an isolated PostgreSQL 18 database. The restore contained ' + Number(env.ATOLL_RECOVERY_RESTORED_TABLE_COUNT) + ' public tables. Managed Cloud SQL point-in-time recovery is not available on the current Developer edition.',
         action: 'Repeat the logical backup and isolated restore verification within ' + maxAgeHours + ' hours. Managed point-in-time recovery requires a supported Cloud SQL edition.',
       }
     : {

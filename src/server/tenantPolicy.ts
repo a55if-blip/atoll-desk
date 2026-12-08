@@ -4,7 +4,7 @@ export type TenantRole = 'platform_superuser' | 'partner_admin' | 'sales' | 'res
 export interface TenantDomainRecord {
   hostname: string;
   tenantId: string;
-  tenantStatus: 'active' | 'suspended' | 'pending';
+  tenantStatus: 'active' | 'suspended' | 'pending' | 'pending_setup';
   tenantType: TenantType;
   domainVerified: boolean;
 }
@@ -16,6 +16,7 @@ export interface TenantMembershipRecord {
 }
 export interface TenantAccessInput {
   host: string;
+  platformTenantId?: string;
   email: string;
   emailVerified: boolean;
   domains: TenantDomainRecord[];
@@ -116,6 +117,57 @@ export function canUsePlatformSchemaBootstrapFallback(input: {
   return admins.has(email);
 }
 
+export interface TenantSlugAccessInput {
+  host: string;
+  configuredPlatformHosts: string | undefined;
+  workspaceSlug: string;
+  email: string;
+  emailVerified: boolean;
+  platformDomainVerified: boolean;
+  tenant: {
+    id: string;
+    slug: string;
+    tenantType: TenantType;
+    status: 'active' | 'suspended' | 'pending' | 'pending_setup';
+  } | null;
+  membership: TenantMembershipRecord | null;
+}
+
+/**
+ * Resolve a partner workspace selected from the platform host. The slug is
+ * only a lookup hint: access requires an exact platform host, active partner
+ * tenant, verified email and an active membership in that same tenant.
+ */
+const PARTNER_WORKSPACE_ROLES = new Set<TenantRole>(['partner_admin', 'sales', 'reservations', 'finance', 'auditor']);
+
+export function resolveTenantSlugAccess(input: TenantSlugAccessInput): TenantAccessResult {
+  if (!isConfiguredPlatformHostname(input.host, input.configuredPlatformHosts)) {
+    return { allowed: false, reason: 'invalid_host' };
+  }
+  const rawSlug = input.workspaceSlug.trim();
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(rawSlug)) {
+    return { allowed: false, reason: 'unknown_domain' };
+  }
+  if (!input.emailVerified) return { allowed: false, reason: 'email_unverified' };
+  if (!input.platformDomainVerified) return { allowed: false, reason: 'domain_unverified' };
+  const email = input.email.trim().toLowerCase();
+  if (!email || !input.tenant || input.tenant.slug !== rawSlug || input.tenant.tenantType !== 'partner') {
+    return { allowed: false, reason: 'unknown_domain' };
+  }
+  if (input.tenant.status !== 'active') return { allowed: false, reason: 'tenant_inactive' };
+  const membership = input.membership;
+  if (
+    !membership ||
+    membership.email.trim().toLowerCase() !== email ||
+    membership.tenantId !== input.tenant.id ||
+    !PARTNER_WORKSPACE_ROLES.has(membership.role)
+  ) {
+    return { allowed: false, reason: 'membership_missing' };
+  }
+  if (membership.status !== 'active') return { allowed: false, reason: 'membership_inactive' };
+  return { allowed: true, tenantId: input.tenant.id, role: membership.role, platformOverride: false };
+}
+
 export function resolveTenantAccess(input: TenantAccessInput): TenantAccessResult {
   const hostname = normalizeRequestHostname(input.host);
   if (!hostname) return { allowed: false, reason: 'invalid_host' };
@@ -129,7 +181,11 @@ export function resolveTenantAccess(input: TenantAccessInput): TenantAccessResul
     (membership) => membership.email.trim().toLowerCase() === email,
   );
   const activeMemberships = matchingMemberships.filter((membership) => membership.status === 'active');
-  const platformMembership = activeMemberships.find((membership) => membership.role === 'platform_superuser');
+  const platformTenantId = input.platformTenantId ?? input.domains.find((item) => item.tenantType === 'platform')?.tenantId;
+  // Platform override is valid only for a membership scoped to the platform tenant.
+  const platformMembership = activeMemberships.find((membership) =>
+    membership.tenantId === platformTenantId && membership.role === 'platform_superuser',
+  );
 
   // A platform superuser may enter the platform's own unverified domain to
   // complete its DNS challenge. No partner domain receives this exception.
@@ -144,6 +200,12 @@ export function resolveTenantAccess(input: TenantAccessInput): TenantAccessResul
   if (!membership) {
     const inactive = matchingMemberships.some((item) => item.tenantId === domain.tenantId && item.status !== 'active');
     return { allowed: false, reason: inactive ? 'membership_inactive' : 'membership_missing' };
+  }
+  // Platform domains accept only platform-superuser memberships; partner domains
+  // must never gain a platform override from a partner-scoped role string.
+  if ((domain.tenantType === 'platform' && membership.role !== 'platform_superuser') ||
+      (domain.tenantType === 'partner' && membership.role === 'platform_superuser')) {
+    return { allowed: false, reason: 'membership_missing' };
   }
   return { allowed: true, tenantId: domain.tenantId, role: membership.role, platformOverride: false };
 }

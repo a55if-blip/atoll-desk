@@ -209,3 +209,100 @@ test('Google Ads and Yandex Direct reporting endpoints are platform-owner-only a
   assert.match(providers, /CAMPAIGN_PERFORMANCE_REPORT/);
   assert.doesNotMatch(providers, /googleAds:mutate|campaigns:mutate/);
 });
+
+
+test('partner self-registration identity is immutable and protected by a partial unique index', () => {
+  assert.match(schema, /registeredByUid: text\('registered_by_uid'\)/);
+  assert.match(schema, /tenants_registered_by_uid_uniq/);
+  const migration = readFileSync(new URL('../drizzle/0018_partner_self_registration.sql', import.meta.url), 'utf8');
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS \"registered_by_uid\" text/);
+  assert.match(migration, /CREATE UNIQUE INDEX IF NOT EXISTS \"tenants_registered_by_uid_uniq\"/);
+  assert.match(migration, /WHERE \"registered_by_uid\" IS NOT NULL/);
+  const journal = readFileSync(new URL('../drizzle/meta/_journal.json', import.meta.url), 'utf8');
+  assert.match(journal, /0018_partner_self_registration/);
+});
+
+
+test('partner self-registration routes are registered before the default-deny API guard and do not use tenant access middleware', () => {
+  assert.match(intake, /import \{ registerPartnerRegistrationRoutes \} from '\.\/src\/server\/partnerRegistrationRoutes\.ts'/);
+  const registerIndex = intake.indexOf('registerPartnerRegistrationRoutes(app)');
+  const guardIndex = intake.indexOf("app.use('/api', (req: AuthRequest");
+  assert.ok(registerIndex >= 0 && guardIndex > registerIndex);
+  const registrationRoutes = readFileSync(new URL('../src/server/partnerRegistrationRoutes.ts', import.meta.url), 'utf8');
+  assert.match(registrationRoutes, /app\.post\('\/api\/partners\/register', auth/);
+  assert.match(registrationRoutes, /app\.get\('\/api\/partners\/onboarding', auth/);
+  assert.match(registrationRoutes, /app\.patch\('\/api\/partners\/onboarding', auth/);
+  assert.doesNotMatch(registrationRoutes, /requireTenantAccess/);
+  assert.match(registrationRoutes, /email_verified !== true/);
+  assert.match(registrationRoutes, /isRegistrationHost\(String\(req\.headers\.host/);
+});
+
+
+test('partner registration persistence is atomic and pending profile updates require the exact first-admin membership', () => {
+  const service = readFileSync(new URL('../src/server/partnerRegistration.ts', import.meta.url), 'utf8');
+  assert.match(service, /await db\.transaction\(async \(tx\) => \{/);
+  for (const table of ['tenants', 'tenantDomains', 'tenantMemberships', 'tenantContacts', 'tenantAuditLog']) {
+    assert.match(service, new RegExp('tx\\.insert\\(' + table + '\\)'));
+  }
+  assert.match(service, /eq\(tenantMemberships\.tenantId, ownerTenant\.id\)/);
+  assert.match(service, /eq\(tenantMemberships\.userId, identity\.userId\)/);
+  assert.match(service, /eq\(tenantMemberships\.role, 'partner_admin'\)/);
+  assert.match(service, /eq\(tenantMemberships\.status, 'active'\)/);
+  assert.match(service, /eq\(tenants\.status, 'pending_setup'\)/);
+  assert.match(service, /partner\.registration_profile_updated/);
+});
+
+
+test('platform partner portfolio includes pending self-registered tenants for human review', () => {
+  const routeSource = readFileSync(new URL('../src/server/tenantDashboardRoutes.ts', import.meta.url), 'utf8');
+  const dashboardStart = routeSource.indexOf("app.get('/api/platform/dashboard'");
+  const dashboardEnd = routeSource.indexOf("app.get('/api/partner/dashboard'", dashboardStart);
+  assert.ok(dashboardStart >= 0 && dashboardEnd > dashboardStart);
+  const dashboardRoute = routeSource.slice(dashboardStart, dashboardEnd);
+  assert.match(dashboardRoute, /status: tenants\.status/);
+  assert.match(dashboardRoute, /where\(eq\(tenants\.tenantType, 'partner'\)\)/);
+  assert.doesNotMatch(dashboardRoute, /eq\(tenants\.status, 'active'\)/);
+  assert.match(readFileSync(new URL('../src/components/PartnerPlatformModule.tsx', import.meta.url), 'utf8'), /partner\.status/);
+});
+
+test('platform-hosted workspace selector resolves tenant server-side and the default legacy boundary denies partner context', () => {
+  const repository = readFileSync(new URL('../src/db/tenantRepository.ts', import.meta.url), 'utf8');
+  const middleware = readFileSync(new URL('../src/middleware/tenantAccess.ts', import.meta.url), 'utf8');
+  const intake = readFileSync(new URL('../server.ts', import.meta.url), 'utf8');
+  assert.match(repository, /findTenantBySlug/);
+  assert.match(middleware, /X-Atoll-Workspace-Slug/i);
+  assert.match(middleware, /findTenantBySlug/);
+  assert.match(middleware, /resolveTenantSlugAccess/);
+  assert.match(intake, /req\.headers\['x-atoll-workspace-slug'\]/);
+  assert.match(intake, /req\.tenant\?\.type !== 'platform'/);
+  assert.match(intake, /requireTenantAccess/);
+  assert.match(intake, /api\/whatsapp\/msra-enquiries\/ingest/);
+});
+
+
+test('platform-hosted partner selector is resolved from a verified platform host and active database membership', () => {
+  const tenantAccess = readFileSync(new URL('../src/middleware/tenantAccess.ts', import.meta.url), 'utf8');
+  const tenantRepository = readFileSync(new URL('../src/db/tenantRepository.ts', import.meta.url), 'utf8');
+  assert.match(tenantRepository, /findTenantBySlug/);
+  assert.match(tenantAccess, /x-atoll-workspace-slug/i);
+  assert.match(tenantAccess, /findTenantBySlug/);
+  assert.match(tenantAccess, /resolveTenantSlugAccess/);
+  assert.match(tenantAccess, /isConfiguredPlatformHostname/);
+  assert.match(tenantAccess, /domain\.tenantType !== 'platform'/);
+});
+
+test('platform-hosted partner sessions are denied by the legacy shared-workspace API guard', () => {
+  assert.match(intake, /x-atoll-workspace-slug/i);
+  assert.match(intake, /Legacy shared-workspace APIs are disabled for platform-hosted partner sessions/);
+});
+
+test('partner workspace browser route propagates the slug only as an authorization lookup hint', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const partnerUi = readFileSync(new URL('../src/components/PartnerPlatformModule.tsx', import.meta.url), 'utf8');
+  const publicPage = readFileSync(new URL('../src/components/PublicLandingPage.tsx', import.meta.url), 'utf8');
+  assert.match(app, /partnerWorkspaceSlug = getPartnerWorkspaceSlug\(window\.location\.pathname\)/);
+  assert.match(app, /if \(partnerWorkspaceSlug\) workspaceHeaders\['X-Atoll-Workspace-Slug'\] = partnerWorkspaceSlug/);
+  assert.match(partnerUi, /getPartnerWorkspaceSlug\(window\.location\.pathname\)/);
+  assert.match(partnerUi, /'X-Atoll-Workspace-Slug': workspaceSlug/);
+  assert.match(publicPage, /\/app\/partner\/reservationsandsales/);
+});
