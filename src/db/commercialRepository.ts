@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { getMaldivesTimestamp } from '../utils/businessDate';
 import {
   db,
   isDatabaseConfigured,
@@ -65,10 +66,7 @@ const ALLOWED_SOURCE_TIERS = new Set<SourceTier>([
 const ALLOWED_MEAL_PLANS = new Set<MealPlan>(['BB', 'HB', 'FB', 'AI']);
 
 function nowStamp(): string {
-  const d = new Date();
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${getTodayIsoDate()} ${hh}:${mm}`;
+  return getMaldivesTimestamp();
 }
 
 function assertPersistenceAvailable(): void {

@@ -3,7 +3,7 @@ import json, re, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
 BRIDGE = "http://127.0.0.1:8787"
-PULSE_BRIDGE_DIR = "/Users/asifm/Documents/Craft Anything/whatsapp-2-26-46-21-copy/bridge"
+PULSE_BRIDGE_DIR = os.environ.get("WHATSAPP_BRIDGE_DIR", "bridge")
 
 def get_json(path: str) -> dict | list:
     with urllib.request.urlopen(f"{BRIDGE}{path}", timeout=5) as r:

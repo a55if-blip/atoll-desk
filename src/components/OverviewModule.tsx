@@ -92,7 +92,7 @@ export function OverviewModule({
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-teal-900 text-white text-sm font-medium hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Play className="w-4 h-4" />
-              <span>Run 15-Point Acceptance Suite</span>
+              <span>Run Local Acceptance Precheck</span>
             </button>
             <button
               type="button"
@@ -156,6 +156,15 @@ export function OverviewModule({
       </section>
 
       {/* 4-Column Executive KPI Strip */}
+      <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+        <p className="font-semibold">Candidate data notice — not verified production state.</p>
+        <p className="mt-1">
+          Financial balances, journals, bank feed and acceptance results below are derived from seeded
+          sample records and in-memory workspace state. They are for interface development only and must
+          not be used for financial decisions or treated as production-verified. See
+          docs/FINANCIAL_PROVENANCE_REPORT.md and docs/ACCEPTANCE_INVARIANT_REGISTRY.md.
+        </p>
+      </section>
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1.5">
           <p className="text-xs font-medium text-slate-500">Interfaced Maldives Register</p>
@@ -212,7 +221,7 @@ export function OverviewModule({
                 PR #17–#32 Rollout Sequence
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Isolated feature branches preserving protected main and live resort API
+                Roadmap status is self-reported workspace state, not verified GitHub branch or test evidence.
               </p>
             </div>
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
@@ -318,10 +327,10 @@ export function OverviewModule({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Production Readiness Gate
+                  Acceptance Gate (Local Precheck)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Live automated verification across all 15 release invariants
+                  Deterministic check against in-memory workspace state — not a staging or production test run
                 </p>
               </div>
               <span
@@ -347,8 +356,8 @@ export function OverviewModule({
             <div className="flex items-center justify-between text-xs text-slate-500">
               <span>
                 {lastSuiteRunAt
-                  ? `Last verified at ${lastSuiteRunAt}`
-                  : 'Evaluated live against current workspace state'}
+                  ? `Last local precheck at ${lastSuiteRunAt}`
+                  : 'Deterministic precheck against current workspace state'}
               </span>
               {passedCount < acceptanceResults.length && (
                 <button

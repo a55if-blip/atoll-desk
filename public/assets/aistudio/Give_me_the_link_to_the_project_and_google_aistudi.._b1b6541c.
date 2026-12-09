@@ -15,24 +15,24 @@ Resource
 	Google AI Studio (Drive)
 	Stores your AI Studio history, exports, and scripts
 	GitHub Repository
-	learnersds-dev/atoll-desk-november-27
+	a55if-blip/atoll-desk
 	Primary repo for local builds, Antigravity, and AI Studio 2-way GitHub Sync
 	Antigravity Sync Folder
 	Atoll_Desk_Antigravity_Handoff
 	Shared 2-way Drive handoff folder between this Gemini window and Antigravity
 	Local MCP Server & Skill Status
 * Skill Saved & Active: aistudio-project-bridge is saved and ready to trigger automatically whenever you ask to connect, inspect, or sync an AI Studio project. Try testing it with: "Use aistudio-project-bridge to get the sync plan for Atoll Desk."
-* 7 Verified MCP Tools: aistudio_list_projects, aistudio_register_project, aistudio_get_sync_plan, aistudio_import_zip_to_local, aistudio_inspect_local_build, aistudio_generate_antigravity_handoff, and aistudio_export_bridge_manifest (pre-seeded with your Atoll Desk Applet ID and GitHub repo).
+* 7 Verified MCP Tools: aistudio_list_projects, aistudio_register_project, aistudio_get_sync_plan, aistudio_import_zip_to_local, aistudio_inspect_local_build, aistudio_generate_antigravity_handoff, and aistudio_export_bridge_manifest (configure your Atoll Desk Applet ID and GitHub repo locally).
 * Connecting This Window & Local Build: Dynamic MCP server registration isn't enabled in this window's runtime, so add the entry below to your Gemini / Antigravity MCP config file to mount the server directly:
 {
  "mcpServers": {
    "aistudio-project-bridge": {
      "command": "python3",
-     "args": ["/Users/asifm/.gemini/users/user1/.local/share/atoll-desk-mcp/aistudio_bridge_mcp.py"]
+     "args": ["$HOME/.local/share/atoll-desk-mcp/aistudio_bridge_mcp.py"]
    }
  }
 }
 
 Next Steps to Complete 2-Way Sync
-1. Open Atoll Desk in Google AI Studio, click Settings (gear icon) → GitHub, and link learnersds-dev/atoll-desk-november-27 using Google AI Studio's 2-way GitHub Sync so changes push and pull directly between AI Studio and your local build.
+1. Open Atoll Desk in Google AI Studio, click Settings (gear icon) → GitHub, and link a55if-blip/atoll-desk using Google AI Studio's 2-way GitHub Sync so changes push and pull directly between AI Studio and your local build.
 2. Add the aistudio-project-bridge block above to your MCP config (or point aistudio_import_zip_to_local at an exported AI Studio ZIP if you prefer offline local syncing).

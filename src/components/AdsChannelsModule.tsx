@@ -53,13 +53,13 @@ const MCP_CONFIG_SNIPPET = `{
   "mcpServers": {
     "aistudio-project-bridge": {
       "command": "python3",
-      "args": ["/Users/asifm/.gemini/users/user1/.local/share/atoll-desk-mcp/aistudio_bridge_mcp.py"]
+      "args": ["$HOME/.local/share/atoll-desk-mcp/aistudio_bridge_mcp.py"]
     },
     "jev-nano-aistudio-collab": {
       "command": "python3",
-      "args": ["/Users/asifm/.local/share/atoll-desk-mcp/jev_nano_aistudio_mcp.py"],
+      "args": ["$HOME/.local/share/atoll-desk-mcp/jev_nano_aistudio_mcp.py"],
       "env": {
-        "JEV_MCP_STATE_DIR": "/Users/asifm/.local/share/atoll-desk-mcp"
+        "JEV_MCP_STATE_DIR": "$HOME/.local/share/atoll-desk-mcp"
       }
     }
   }
@@ -808,7 +808,7 @@ export function AdsChannelsModule({
                     <td className="py-2.5 px-4 font-medium text-slate-900">Google AI Studio App (Active)</td>
                     <td className="py-2.5 px-4 font-mono text-teal-800">3ca8daf3-317a-4185-87a2-832a64a8499a</td>
                     <td className="py-2.5 px-4 text-slate-600">
-                      Atoll Desk (Build Mode) · Spanner Applet ID · Project <span className="font-mono">integral-vim-515612-s9</span> (applet_access_history.json)
+                      Atoll Desk (Build Mode) · Spanner Applet ID · historical project reference only; verify the active production project from Cloud Run configuration
                     </td>
                   </tr>
                   <tr>

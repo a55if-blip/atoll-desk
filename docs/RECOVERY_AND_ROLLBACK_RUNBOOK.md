@@ -1,7 +1,7 @@
 # Atoll Desk — Cloud SQL Recovery, Backup & Rollback Runbook
 
-**Instance Identity**: `dynamic-mariner-kdrm3:asia-south1:ai-studio-6c08fac9`  
-**Database**: `cloud_sql_development_database` (PostgreSQL via Unix Socket `/app/cloudsql/...`)  
+**Production Instance Identity**: UNVERIFIED — do not run backup, restore, migration, or deployment commands until the live Cloud Run service's `INSTANCE_CONNECTION_NAME` and the GCP project/region/instance have been confirmed. Historical workspace artifacts contain conflicting project/region references.  
+**Database**: PostgreSQL; verify the actual database name and connection transport from the deployed service configuration.  
 **Baseline Migration Artifact**: `drizzle/0000_atoll_desk_commercial_baseline.sql`
 
 ---
@@ -11,7 +11,7 @@
 Before signing off **Gate C (Recovery)** for production workloads:
 
 1. **Automated Daily Backups**:
-   * Enable automated backups in Google Cloud SQL Console (or `gcloud sql instances patch`) for `ai-studio-6c08fac9` in `asia-south1` with a 02:00 UTC (07:00 MVT) window and ≥ 30 retained backups (`--retained-backups-count=30`).
+   * Enable automated backups in Google Cloud SQL Console (or `gcloud sql instances patch`) for `$SQL_INSTANCE` in `$REGION` with a 02:00 UTC (07:00 MVT) window and ≥ 30 retained backups (`--retained-backups-count=30`).
 2. **Point-in-Time Recovery (PITR)**:
    * Enable binary/WAL archiving (`--enable-point-in-time-recovery`, `--retained-transaction-log-days=7`) so any accidental commercial or accounting mutation can be restored to the exact second prior to incident.
 3. **Monitoring & Alerting**:
@@ -27,7 +27,7 @@ Before signing off **Gate C (Recovery)** for production workloads:
 A backup is not verified until restored cleanly into an isolated target:
 
 1. Record pre-backup row counts on `commercial_properties`, `rate_records`, `availability_records`, `commercial_enquiries`, `booking_finance_links`, `journal_entries`, and `audit_events`.
-2. Create an on-demand backup (`gcloud sql backups create --instance=ai-studio-6c08fac9 --project=dynamic-mariner-kdrm3`).
+2. Create an on-demand backup (`gcloud sql backups create --instance="$SQL_INSTANCE" --project="$PROJECT_ID"`).
 3. Clone or restore that backup into a separate staging/recovery Cloud SQL instance (never overwrite the primary instance in place).
 4. Point a staging runtime (`SQL_HOST=/cloudsql/<clone-connection>`, `REQUIRE_POSTGRES=true`) to the restored instance, hit `/api/commercial/health` and `/api/commercial/state`, and verify:
    * `storageBackend === "postgresql"`
@@ -52,5 +52,5 @@ A backup is not verified until restored cleanly into an isolated target:
 
 With `REQUIRE_POSTGRES=true` (automatic when `NODE_ENV=production` or `K_SERVICE` is set, unless `ALLOW_IN_MEMORY_FALLBACK=true` is explicitly configured for local testing):
 
-* Startup fails fast if PostgreSQL configuration is absent (`Refusing to start in persistence-required mode without Cloud SQL PostgreSQL configuration`).
+* Startup fails fast if an explicit PostgreSQL target is absent. Set `CLOUD_SQL_PROJECT_ID`, `CLOUD_SQL_REGION`, `CLOUD_SQL_INSTANCE` / `INSTANCE_CONNECTION_NAME`, or a reviewed `DATABASE_URL`.
 * During transient Cloud SQL cold starts or resets, `withTransientDbRetry` performs bounded exponential backoff (`maxAttempts = 4`, max delay `5000ms`) for transient PG/socket codes (`57P01`, `57P03`, `08006`, `40001`, `ECONNRESET`, `ETIMEDOUT`) and fails cleanly (`HTTP 500`) without writing to or reading from in-memory fallback state.

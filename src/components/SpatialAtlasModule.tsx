@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
 import {
   APIProvider,
   Map as GoogleMap,
@@ -245,6 +246,7 @@ export function SpatialAtlasModule({
   initialSearchQuery,
   onClearInitialSearch,
 }: SpatialAtlasModuleProps) {
+  const { getIdToken } = useAuth();
   const [activeTab, setActiveTab] = useState<'map' | 'villa3d'>('map');
   const [searchInput, setSearchInput] = useState(
     initialSearchQuery || properties[0]?.name || 'One&Only Reethi Rah Maldives'
@@ -308,9 +310,11 @@ export function SpatialAtlasModule({
     setGroundLoading(true);
     setGroundError(null);
     try {
+      const token = await getIdToken();
+      if (!token) throw new Error('Sign in to run grounded resort intelligence.');
       const res = await fetch('/api/intel/ground', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           query: groundPrompt.trim(),
           mode: groundMode,

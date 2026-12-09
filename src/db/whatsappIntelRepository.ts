@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { asc, desc, eq } from 'drizzle-orm';
+import { getMaldivesTodayIsoDate, getMaldivesTimestamp } from '../utils/businessDate';
 import { db, withTransientDbRetry } from './index.ts';
 import {
   ciAiExtractions,
@@ -134,10 +135,8 @@ export interface WhatsAppIntelState {
   };
 }
 
-const REFERENCE_DATE = '2026-11-29';
-
-function stampUtc(): string {
-  return `${REFERENCE_DATE} ${new Date().toISOString().slice(11, 16)} UTC`;
+function stampBusinessLocal(): string {
+  return getMaldivesTimestamp();
 }
 
 export function scrubRawPii(input: string): string {
@@ -755,7 +754,7 @@ export async function updateWhatsAppAccountTx(payload: {
           historyScope: nextScope,
           captureFunded: nextFunded,
           capturePaused: nextPaused,
-          lastCheckedAt: stampUtc(),
+          lastCheckedAt: stampBusinessLocal(),
           updatedAt: new Date(),
         })
         .where(eq(whatsappAccounts.id, payload.accountId));
@@ -1058,7 +1057,7 @@ export async function reviewApprovalDraftTx(payload: {
         );
       }
 
-      const now = stampUtc();
+      const now = stampBusinessLocal();
       const nextApproved =
         payload.action === 'approve_manual_send' || payload.action === 'mark_sent_manually';
       const nextStatus: DeliveryStatus =
@@ -1161,7 +1160,7 @@ export async function updateCustomerPrivacyTx(payload: {
           .update(ciCustomers)
           .set({
             duplicateReviewFlag: false,
-            duplicateNote: `Reviewed and kept distinct by ${payload.actor} on ${REFERENCE_DATE}.`,
+            duplicateNote: `Reviewed and kept distinct by ${payload.actor} on ${getMaldivesTodayIsoDate()}.`,
             updatedAt: new Date(),
           })
           .where(eq(ciCustomers.id, payload.customerId));
@@ -1306,7 +1305,7 @@ export async function ingestMsraEnquiryTx(payload: {
           preferencesNote: `${safeResort} · ${safeVilla} · ${payload.occupancyLabel}${
             safeNotes ? ` · Notes: ${safeNotes}` : ''
           }`.slice(0, 400),
-          nextFollowUp: REFERENCE_DATE,
+          nextFollowUp: getMaldivesTodayIsoDate(),
         });
       }
 
@@ -1490,7 +1489,7 @@ export async function importLiveWhatsAppChatTx(payload: {
           authorizedBy: payload.actor,
           capturePaused: false,
           preferencesNote: `Imported from Live WhatsApp Web QR Sync (${payload.isGroup ? 'Group' : 'Direct'}).`,
-          nextFollowUp: REFERENCE_DATE,
+          nextFollowUp: getMaldivesTodayIsoDate(),
         });
       }
 

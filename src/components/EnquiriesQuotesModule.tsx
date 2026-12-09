@@ -512,7 +512,7 @@ export function EnquiriesQuotesModule({
                   MSRA Control Center — Ranked WhatsApp Lead Queue
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Loaded from lead_interception_report.json · OOR auto-maps to One&amp;Only Reethi Rah, VEL/VELI to Veligandu Maldives
+                  Loaded from the protected lead intelligence service · OOR auto-maps to One&amp;Only Reethi Rah, VEL/VELI to Veligandu Maldives
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">

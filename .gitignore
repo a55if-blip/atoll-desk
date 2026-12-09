@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Private operational exports must never be placed under /public
+private-data/*
+!private-data/.gitkeep
+!private-data/README.md
+
+node_modules

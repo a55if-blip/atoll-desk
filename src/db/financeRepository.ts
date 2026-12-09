@@ -1,4 +1,5 @@
 import { asc, desc, eq } from 'drizzle-orm';
+import { getMaldivesTodayIsoDate, getMaldivesTimestamp } from '../utils/businessDate';
 import { db, withTransientDbRetry } from './index.ts';
 import {
   auditEvents,
@@ -21,17 +22,13 @@ import type {
   TreasuryAccount,
 } from '../types/atoll.ts';
 
-const REFERENCE_TODAY = '2026-11-29';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
 function nowStamp(): string {
-  const d = new Date();
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${REFERENCE_TODAY} ${hh}:${mm}`;
+  return getMaldivesTimestamp();
 }
 
 function formatUsd(val: number): string {
@@ -732,7 +729,7 @@ export async function postJournalEntryTx(payload: {
     const id = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getMaldivesTodayIsoDate(),
       reference: payload.reference.trim().slice(0, 80),
       memo: payload.memo.trim().slice(0, 300),
       postedBy: 'FIN-01 (General Ledger)',
@@ -794,7 +791,7 @@ export async function reverseJournalEntryTx(payload: {
     const revId = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id: revId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getMaldivesTodayIsoDate(),
       reference: `REV-${target.reference}`,
       memo: `Formal reversal of ${target.id}: ${target.memo}`,
       postedBy: 'FIN-01 (Immutable Reversal Engine)',
@@ -902,7 +899,7 @@ export async function createBookingFinanceTx(payload: {
 
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getMaldivesTodayIsoDate(),
       reference: `${bookingRef}-INV`,
       memo: `Booking ${bookingRef} (${payload.propertyName}) — Guest AR, Resort AP & Commission`,
       postedBy: 'FIN-02 / FIN-03',
@@ -959,7 +956,7 @@ export async function recordGuestPaymentTx(payload: {
     const journalId = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getMaldivesTodayIsoDate(),
       reference: `${payload.bookingRef}-AR-CLR`,
       memo: `Guest payment collected for ${payload.bookingRef} (${link.guestName})`,
       postedBy: 'FIN-05 (Payment Allocation)',
@@ -1046,7 +1043,7 @@ export async function settleSupplierPayableTx(payload: {
     const journalId = await nextJournalId(tx);
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getMaldivesTodayIsoDate(),
       reference: `${payload.bookingRef}-AP-SET`,
       memo: `Human-approved resort settlement for ${payload.bookingRef} (${link.supplierName})`,
       postedBy: 'FIN-03 (Accounts Payable)',
@@ -1195,7 +1192,7 @@ export async function executeRefundCaseTx(payload: {
 
     await tx.insert(journalEntries).values({
       id: journalId,
-      entryDate: REFERENCE_TODAY,
+      entryDate: getMaldivesTodayIsoDate(),
       reference: `${rf.id}-EXEC`,
       memo: `Idempotent refund payout ${rf.id} (${rf.guestName}) via ${rf.channel}`,
       postedBy: 'FIN-07 (Refund Assessment)',
@@ -1310,26 +1307,35 @@ export async function reconcileBankFeedLineTx(payload: {
   );
 }
 
-export async function insertAuditEventRow(payload: {
-  actor: string;
-  domain: AuditEvent['domain'];
-  action: string;
-  detail: string;
-}) {
+type AuditTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export async function insertAuditEventRow(
+  payload: {
+    actor: string;
+    domain: AuditEvent['domain'];
+    action: string;
+    detail: string;
+  },
+  tx?: AuditTx
+) {
+  const write = async (activeTx: AuditTx) => {
+    const id = await nextAuditId(activeTx);
+    const ts = nowStamp();
+    await activeTx.insert(auditEvents).values({
+      id,
+      eventTimestamp: ts,
+      actor: payload.actor.slice(0, 120),
+      domain: payload.domain,
+      action: payload.action.slice(0, 180),
+      detail: payload.detail.slice(0, 500),
+    });
+    return { id, timestamp: ts };
+  };
+
+  // Callers inside an existing transaction pass it explicitly so the audit row
+  // commits atomically with the business change. Never nest a new transaction.
+  if (tx) return await write(tx);
+
   await ensureFinanceSeeded();
-  return await withTransientDbRetry(() =>
-    db.transaction(async (tx) => {
-      const id = await nextAuditId(tx);
-      const ts = nowStamp();
-      await tx.insert(auditEvents).values({
-        id,
-        eventTimestamp: ts,
-        actor: payload.actor.slice(0, 120),
-        domain: payload.domain,
-        action: payload.action.slice(0, 180),
-        detail: payload.detail.slice(0, 500),
-      });
-      return { id, timestamp: ts };
-    })
-  );
+  return await withTransientDbRetry(() => db.transaction(write));
 }
