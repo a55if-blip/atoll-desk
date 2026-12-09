@@ -11,3 +11,5 @@ coverage/
 private-data/*
 !private-data/.gitkeep
 !private-data/README.md
+
+node_modules

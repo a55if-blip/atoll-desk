@@ -2,11 +2,12 @@ import type { NextFunction, Request, Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
-import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+import { resolveFirebaseAudience } from '../lib/firebase-config.ts';
+import { shouldUseStagingTestAuth, verifyStagingTestToken } from '../lib/stagingTestAuth.ts';
 
-const configuredAudience = (process.env.FIREBASE_AUDIENCE || firebaseConfig.projectId).trim();
-// Fail closed when config still contains the repo placeholder.
-const EXPECTED_AUDIENCE = configuredAudience === 'SET_IN_DEPLOYMENT_ENV' ? '' : configuredAudience;
+function resolveExpectedAudience(): string {
+  return resolveFirebaseAudience(process.env);
+}
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
@@ -26,14 +27,32 @@ export const requireAuth = async (
 ) => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Sign in with Google to save or generate media.' });
+    return res.status(401).json({ error: 'Sign in with your Atoll Desk account to continue.' });
   }
 
   const token = authHeader.split('Bearer ')[1];
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token, true);
+    // Only the dedicated synthetic issuer is routed to the HMAC verifier on
+    // the exact staging service. Real staging Firebase ID tokens still pass
+    // through Firebase Admin with revocation checks against the isolated project.
+    const useStagingTestAuth = shouldUseStagingTestAuth(
+      token,
+      process.env.K_SERVICE,
+      process.env.STAGING_TEST_AUTH_ENABLED,
+    );
+    const expectedAudience = useStagingTestAuth
+      ? (process.env.STAGING_TEST_AUTH_AUDIENCE || 'atoll-desk-staging')
+      : resolveExpectedAudience();
+    const decodedToken = useStagingTestAuth
+      ? verifyStagingTestToken(
+          token,
+          process.env.STAGING_TEST_AUTH_SECRET || '',
+          expectedAudience,
+          (process.env.STAGING_TEST_REVOKED_JTIS || '').split(',').map((value) => value.trim()).filter(Boolean),
+        )
+      : await adminAuth.verifyIdToken(token, true);
     const audiences = Array.isArray(decodedToken.aud) ? decodedToken.aud : [decodedToken.aud];
-    if (!EXPECTED_AUDIENCE || !audiences.includes(EXPECTED_AUDIENCE)) {
+    if (!expectedAudience || !audiences.includes(expectedAudience)) {
       return res.status(401).json({ error: 'Unauthorized: token audience is not accepted.' });
     }
     req.user = decodedToken;
@@ -46,7 +65,7 @@ export const requireAuth = async (
     req.dbUser = dbUser;
     next();
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
+    console.error('Error verifying authenticated request token:', error instanceof Error ? error.message : 'unknown error');
     return res.status(401).json({ error: 'Unauthorized: Please sign in again.' });
   }
 };
